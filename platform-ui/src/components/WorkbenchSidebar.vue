@@ -10,11 +10,13 @@ import type {
   ProfileOption,
   ProjectSummary,
   RunMode,
+  RunView,
 } from '@/api/types';
 import ModelConfigModal from '@/components/ModelConfigModal.vue';
 import SafeText from '@/components/SafeText.vue';
 import {
   deleteProject,
+  deleteProjectRun,
   refreshModelConfig,
   refreshProfiles,
   refreshProjectRuns,
@@ -203,6 +205,62 @@ function isActiveProjectChat(projectId: number): boolean {
 }
 
 const deletingProjectId = ref<number | null>(null);
+const deletingRunId = ref<number | null>(null);
+
+async function onDeleteRun(project: ProjectSummary, run: RunView): Promise<void> {
+  if (deletingRunId.value !== null) return;
+  try {
+    await ElMessageBox.confirm(
+      `确定要删除项目「${project.name}」的历史进程 #${run.id}（${runStatusShort(run.status)}）吗？删除后将永久移除该次运行的任务、事件与工厂泳道记录，且无法恢复。`,
+      '删除历史进程',
+      {
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        center: true,
+        confirmButtonClass: 'el-button--danger',
+      },
+    );
+  } catch {
+    return;
+  }
+
+  deletingRunId.value = run.id;
+  try {
+    const viewingDeletedRun = isActiveRun(run.id);
+    const viewingSameProject =
+      route.name === 'project-detail' && Number(route.params.id) === project.id;
+    await deleteProjectRun(project.id, run.id);
+    ElMessage.success(`已删除历史进程 #${run.id}`);
+
+    const remaining = workspace.projectRuns[project.id] ?? [];
+    if (viewingDeletedRun) {
+      if (remaining.length > 0) {
+        await router.push({
+          name: 'project-detail',
+          params: { id: String(project.id) },
+          query: { run: String(remaining[0].id), view: 'flowchart' },
+        });
+      } else {
+        await router.push({
+          name: 'project-detail',
+          params: { id: String(project.id) },
+          query: { view: 'chat' },
+        });
+      }
+    } else if (viewingSameProject && remaining.length === 0 && route.query.view === 'flowchart') {
+      await router.push({
+        name: 'project-detail',
+        params: { id: String(project.id) },
+        query: { view: 'chat' },
+      });
+    }
+  } catch (error) {
+    ElMessage.error(describeError(error).message);
+  } finally {
+    deletingRunId.value = null;
+  }
+}
 
 async function onDeleteProject(project: ProjectSummary): Promise<void> {
   if (deletingProjectId.value !== null) return;
@@ -457,22 +515,52 @@ onMounted(() => {
               >
                 尚无构建运行记录
               </div>
-              <button
+              <div
                 v-for="run in workspace.projectRuns[project.id] ?? []"
                 :key="run.id"
-                type="button"
+                role="button"
+                tabindex="0"
                 class="sb-run-item"
                 :class="{ active: isActiveRun(run.id) }"
                 :data-testid="`project-run-entry-${run.id}`"
                 @click="openRun(project.id, run.id)"
+                @keydown.enter.prevent="openRun(project.id, run.id)"
               >
                 <span
                   class="sb-run-dot"
                   :style="{ background: runStatusColor(run.status) }"
                 />
                 <span class="af-mono sb-run-id">#{{ run.id }}</span>
-                <span class="sb-run-status">{{ runStatusShort(run.status) }}</span>
-              </button>
+                <span class="sb-run-status-slot" @click.stop>
+                  <span class="sb-run-status-text">{{ runStatusShort(run.status) }}</span>
+                  <button
+                    type="button"
+                    class="sb-run-delete-btn"
+                    :disabled="deletingRunId === run.id"
+                    :title="`删除历史进程 #${run.id}`"
+                    :aria-label="`删除历史进程 #${run.id}`"
+                    :data-testid="`delete-run-${run.id}`"
+                    @click.stop="onDeleteRun(project, run)"
+                  >
+                    <svg
+                      class="sb-trash-icon"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="2"
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      aria-hidden="true"
+                    >
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                      <path d="M10 11v6" />
+                      <path d="M14 11v6" />
+                      <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                    </svg>
+                  </button>
+                </span>
+              </div>
             </template>
 
             <!-- Sub-tab 2: Per-Project Model Routing Snapshot -->
@@ -1053,6 +1141,66 @@ onMounted(() => {
   color: var(--af-muted);
   margin-left: auto;
   font-size: 11px;
+}
+
+.sb-run-status-slot {
+  position: relative;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 44px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.sb-run-status-text {
+  color: var(--af-muted);
+  font-size: 11px;
+  line-height: 1;
+  transition: opacity 120ms ease;
+}
+
+.sb-run-delete-btn {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 5px;
+  background: var(--af-err-soft);
+  color: var(--af-err);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease, background-color 120ms ease, transform 120ms ease;
+}
+
+.sb-run-status-slot:hover .sb-run-status-text,
+.sb-run-status-slot:focus-within .sb-run-status-text {
+  opacity: 0;
+}
+
+.sb-run-status-slot:hover .sb-run-delete-btn,
+.sb-run-status-slot:focus-within .sb-run-delete-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sb-run-delete-btn:hover:not(:disabled) {
+  background: var(--af-err);
+  color: #ffffff;
+}
+
+.sb-run-delete-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .sb-card {

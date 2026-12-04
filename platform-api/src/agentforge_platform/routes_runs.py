@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from agentforge_platform.accounts import Account
@@ -38,6 +38,7 @@ from agentforge_platform.models import (
     Project,
     Run,
     RunEvent,
+    RunTask,
     SpecVersion,
     Worker,
 )
@@ -1154,6 +1155,47 @@ def open_preview(token: str) -> dict:
             return {"run_id": session.run_id, "status": session.status,
                     "runtime_attached": False, "notice": _PREVIEW_NOTICE}
     raise AppException(ErrorCode.NOT_FOUND, "预览地址无效或已过期。", status_code=404)
+
+
+class RunDeleteData(BaseModel):
+    model_config = _STRICT
+
+    deleted: bool
+    run_id: int
+    project_id: int
+
+
+_ACTIVE_RUN_STATUSES = frozenset({"QUEUED", "PLANNING", "GENERATING", "VERIFYING"})
+
+
+@router.delete("/runs/{run_id}", response_model=ApiResponse[RunDeleteData])
+def delete_run(
+    request: Request,
+    run: Run = Depends(require_run_owner),
+    _csrf: None = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> ApiResponse[RunDeleteData]:
+    """删除当前用户拥有的历史运行记录及其任务、事件与工厂泳道数据（保留财务 model_call 审计账本）。"""
+    if run.status in _ACTIVE_RUN_STATUSES:
+        raise AppException(
+            ErrorCode.RUN_INVALID_TRANSITION,
+            "运行仍在进行中，请先取消后再删除该历史进程。",
+            status_code=409,
+        )
+    run_id = run.id
+    project_id = run.project_id
+    db.execute(delete(DefectTicketRow).where(DefectTicketRow.run_id == run_id))
+    db.execute(delete(DepartmentRun).where(DepartmentRun.run_id == run_id))
+    db.execute(delete(FactoryBlueprint).where(FactoryBlueprint.run_id == run_id))
+    db.execute(delete(Artifact).where(Artifact.run_id == run_id))
+    db.execute(delete(RunEvent).where(RunEvent.run_id == run_id))
+    db.execute(delete(RunTask).where(RunTask.run_id == run_id))
+    db.delete(run)
+    db.flush()
+    return ApiResponse(
+        request_id=get_request_id(request),
+        data=RunDeleteData(deleted=True, run_id=run_id, project_id=project_id),
+    )
 
 
 @router.post("/runs/{run_id}/iterate", response_model=ApiResponse[IterationView], status_code=202)

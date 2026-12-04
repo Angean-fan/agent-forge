@@ -284,3 +284,46 @@ def test_start_run_supports_multi_entity(platform_app) -> None:
     assert response.json()["data"]["spec_id"] == spec_id
     with session_scope(factory) as session:
         assert session.query(Run).count() == 1
+
+
+def test_delete_run_rejects_active_and_deletes_terminal(platform_app) -> None:
+    app, factory = platform_app
+    project_id = _seed_project(factory)
+    alice = _auth_client(app, ALICE_CREDS)
+    bob = _auth_client(app, BOB_CREDS)
+
+    run_id = _submit(alice, project_id, "k-del").json()["data"]["id"]
+
+    # 1) 非归属者不可删除（返回 403 Forbidden）
+    other_resp = bob.delete(
+        f"/api/runs/{run_id}",
+        headers={"X-CSRF-Token": bob.cookies.get("af_csrf")},
+    )
+    assert other_resp.status_code == 403
+
+    # 2) 运行中/排队中的进程不允许直接删除（409 RUN_INVALID_TRANSITION）
+    active_resp = alice.delete(
+        f"/api/runs/{run_id}",
+        headers={"X-CSRF-Token": alice.cookies.get("af_csrf")},
+    )
+    assert active_resp.status_code == 409
+    assert active_resp.json()["error"]["code"] == "RUN_INVALID_TRANSITION"
+
+    # 3) 变为终态（如 FAILED）后可成功删除
+    with session_scope(factory) as session:
+        run = session.get(Run, run_id)
+        transition(session, run, RunStatus.PLANNING)
+        transition(session, run, RunStatus.FAILED, error_code="TEST_FAIL")
+
+    del_resp = alice.delete(
+        f"/api/runs/{run_id}",
+        headers={"X-CSRF-Token": alice.cookies.get("af_csrf")},
+    )
+    assert del_resp.status_code == 200, del_resp.text
+    assert del_resp.json()["data"] == {
+        "deleted": True,
+        "run_id": run_id,
+        "project_id": project_id,
+    }
+    with session_scope(factory) as session:
+        assert session.get(Run, run_id) is None

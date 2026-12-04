@@ -190,6 +190,15 @@ export async function refreshProjectRuns(projectId: number): Promise<void> {
   }
 }
 
+export async function deleteProjectRun(projectId: number, runId: number): Promise<void> {
+  await runsApi.remove(runId);
+  const current = state.projectRuns[projectId] ?? [];
+  state.projectRuns[projectId] = current.filter((r) => r.id !== runId);
+  if (state.projectRoutingSnapshots[projectId]?.runId === runId) {
+    delete state.projectRoutingSnapshots[projectId];
+  }
+}
+
 export async function refreshModelConfig(): Promise<void> {
   if (typeof modelsApi.getConfig !== 'function') {
     return;

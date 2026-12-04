@@ -50,6 +50,7 @@ vi.mock('@/api/client', async (importOriginal) => {
       factory: vi.fn(),
       events: vi.fn(),
       cancel: vi.fn(),
+      remove: vi.fn(),
       resume: vi.fn(),
       artifactUrl: (id: number) => `/api/runs/${id}/artifact`,
     },
@@ -1507,5 +1508,71 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     expect(wrapper.find('[data-testid="factory-swimlanes"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="dept-lane-backend-orders-dept"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain('orders-dept');
+  });
+
+  it('shows hover delete trigger on sidebar run status and deletes run after centered modal confirmation', async () => {
+    const confirmSpy = vi.spyOn(ElMessageBox, 'confirm').mockResolvedValue('confirm' as never);
+    vi.mocked(projectsApi.list).mockResolvedValue({
+      items: [
+        {
+          id: 90,
+          name: '测试删除历史进程项目',
+          active_spec_id: 20,
+          created_at: '2026-12-04T12:00:00',
+        },
+      ],
+    });
+    vi.mocked(runsApi.listByProject).mockResolvedValue({
+      items: [
+        {
+          id: 901,
+          project_id: 90,
+          spec_id: 20,
+          status: 'SUCCEEDED',
+          error_code: null,
+          cancel_requested: false,
+          lease_owner: null,
+          created_at: '2026-12-04T12:01:00',
+          updated_at: '2026-12-04T12:05:00',
+        },
+      ],
+    });
+    vi.mocked(runsApi.remove).mockResolvedValue({ deleted: true, run_id: 901, project_id: 90 });
+    vi.mocked(profilesApi.list).mockResolvedValue([]);
+    vi.mocked(modelsApi.getConfig).mockResolvedValue({
+      config_source: 'default',
+      writable: true,
+      roles: [],
+    });
+
+    const router = makeTestRouter();
+    await router.push('/projects/90?run=901&view=flowchart');
+    await router.isReady();
+
+    const sidebar = mount(WorkbenchSidebar, {
+      global: { plugins: [ElementPlus, router] },
+    });
+    await flushPromises();
+    await nextTick();
+
+    // 展开项目历史进程
+    await sidebar.get('[data-testid="project-toggle-90"]').trigger('click');
+    await flushPromises();
+    await nextTick();
+
+    expect(sidebar.find('[data-testid="project-run-entry-901"]').exists()).toBe(true);
+    const deleteRunBtn = sidebar.get('[data-testid="delete-run-901"]');
+    await deleteRunBtn.trigger('click');
+    await flushPromises();
+    await nextTick();
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    const [, titleArg, optsArg] = confirmSpy.mock.calls[0];
+    expect(titleArg).toBe('删除历史进程');
+    expect((optsArg as { center?: boolean }).center).toBe(true);
+    expect(runsApi.remove).toHaveBeenCalledWith(901);
+    expect(sidebar.find('[data-testid="project-run-entry-901"]').exists()).toBe(false);
+
+    confirmSpy.mockRestore();
   });
 });

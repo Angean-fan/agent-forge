@@ -346,6 +346,29 @@ watch(canShowFlowchartTab, (allowed) => {
   }
 });
 
+// 当侧边栏删除某个历史进程时，同步刷新当前项目详情页的 runs 与实时运行画布
+watch(
+  () => workspace.projectRuns[projectId.value],
+  (sidebarRuns) => {
+    if (!Array.isArray(sidebarRuns)) return;
+    const sidebarIds = new Set(sidebarRuns.map((r) => r.id));
+    const removedCurrent =
+      liveRunDetail.value !== null && !sidebarIds.has(liveRunDetail.value.id);
+    if (removedCurrent && liveRunDetail.value) {
+      terminalRunCache.delete(liveRunDetail.value.id);
+    }
+    if (sidebarRuns.length !== runs.value.length || removedCurrent) {
+      runs.value = [...sidebarRuns];
+      const nextTarget = selectedRunId.value;
+      if (nextTarget === null) {
+        startLiveRunPolling(null);
+      } else if (removedCurrent || nextTarget !== liveRunDetail.value?.id) {
+        startLiveRunPolling(nextTarget);
+      }
+    }
+  },
+);
+
 function stopLiveRunPolling(): void {
   if (livePollTimer !== null) {
     clearTimeout(livePollTimer);

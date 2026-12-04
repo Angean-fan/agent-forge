@@ -326,6 +326,10 @@ export const runsApi = {
   cancel(runId: number): Promise<RunView> {
     return apiRequest(`/runs/${runId}/cancel`, { method: 'POST' });
   },
+  /** 删除已完成/失败/取消/暂停的历史运行记录（保留财务审计账本）。 */
+  remove(runId: number): Promise<{ deleted: boolean; run_id: number; project_id: number }> {
+    return apiRequest(`/runs/${runId}`, { method: 'DELETE' });
+  },
   /** R24：经确认的预算暂停恢复（追加预算微元后重新入队续跑）。 */
   resume(runId: number, additionalBudgetMicro: number, reason?: string): Promise<RunView> {
     return apiRequest(`/runs/${runId}/resume`, {
