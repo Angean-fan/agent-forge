@@ -198,8 +198,8 @@ const isDragging = ref(false);
 const isAnimatingCamera = ref(false);
 const followActive = ref(true);
 
-const MIN_ZOOM = 0.45;
-const MAX_ZOOM = 1.45;
+const MIN_ZOOM = 0.35;
+const MAX_ZOOM = 1.8;
 const HUD_TOP_SAFE = 62;
 const HUD_BOTTOM_SAFE = 54;
 
@@ -384,21 +384,25 @@ function onWindowMouseUp(): void {
 }
 
 function onViewportWheel(e: WheelEvent): void {
-  if (e.ctrlKey || e.metaKey) {
-    e.preventDefault();
-    const delta = e.deltaY < 0 ? 0.1 : -0.1;
-    zoomBy(delta);
-    return;
-  }
   e.preventDefault();
+  const el = viewportRef.value;
+  const rect = el?.getBoundingClientRect();
+  const cursorX = rect && rect.width > 0 ? e.clientX - rect.left : getViewportSize().w / 2;
+  const cursorY = rect && rect.height > 0 ? e.clientY - rect.top : getViewportSize().h / 2;
+  const prevZoom = zoom.value;
+  const rawDelta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+  if (rawDelta === 0) return;
+
+  const factor = Math.exp(-rawDelta * 0.0018);
+  const nextZoom = clampZoom(prevZoom * factor);
+  if (nextZoom === prevZoom) return;
+
+  const ratio = nextZoom / prevZoom;
   isAnimatingCamera.value = false;
   followActive.value = false;
-  if (e.shiftKey && Math.abs(e.deltaX) < 1) {
-    panX.value = Math.round(panX.value - e.deltaY);
-  } else {
-    panX.value = Math.round(panX.value - e.deltaX);
-    panY.value = Math.round(panY.value - e.deltaY);
-  }
+  zoom.value = nextZoom;
+  panX.value = Math.round(cursorX - (cursorX - panX.value) * ratio);
+  panY.value = Math.round(cursorY - (cursorY - panY.value) * ratio);
 }
 
 const stageTransformStyle = computed(() => ({
@@ -461,7 +465,7 @@ onUnmounted(() => {
     data-testid="assembly-flowchart"
   >
     <!-- Empty State for Draft Projects Without Confirmed Spec or Runs -->
-    <div v-if="isEmptyDraftState" class="wf-empty-state" data-testid="workflow-empty-draft">
+    <div v-if="isEmptyDraftState" class="wf-empty-state" data-testid="workflow-empty-draft" @wheel.prevent>
       <div class="wf-empty-card">
         <div class="wf-empty-title">暂无工厂组装流程</div>
         <p class="wf-empty-desc">
@@ -827,7 +831,7 @@ onUnmounted(() => {
           <span class="ev-payload">{{ formatEventPayload(latestEvent.payload) }}</span>
         </template>
         <template v-else>
-          拖拽画布平移 · Ctrl+滚轮缩放 · 双击适应 · 点击节点查看右侧详情
+          拖拽画布平移 · 滚轮缩放 · 双击适应 · 点击节点查看右侧详情
         </template>
       </div>
 
@@ -894,6 +898,8 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
 }
 
 .wf-empty-state {
@@ -901,7 +907,9 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 360px;
+  min-height: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
   padding: 24px;
   background-color: var(--af-bg);
   background-image: radial-gradient(var(--af-grid-dot) 1.25px, transparent 1.25px);
@@ -937,8 +945,10 @@ onUnmounted(() => {
   flex: 1;
   width: 100%;
   height: 100%;
-  min-height: 440px;
+  min-height: 0;
   overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: none;
   background-color: var(--af-bg);
   background-image: radial-gradient(var(--af-grid-dot) 1.25px, transparent 1.25px);
   background-size: 20px 20px;

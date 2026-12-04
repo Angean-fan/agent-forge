@@ -654,6 +654,7 @@ watch(() => props.id, restart);
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  overscroll-behavior: none;
   display: flex;
   flex-direction: column;
 }

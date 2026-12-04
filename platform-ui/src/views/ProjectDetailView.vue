@@ -2043,6 +2043,7 @@ watch(() => props.id, loadAll, { immediate: true });
 
 .stage-scroll.is-flowchart-bleed {
   overflow: hidden;
+  overscroll-behavior: none;
   padding: 0;
   display: flex;
   flex-direction: column;

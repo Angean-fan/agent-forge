@@ -245,6 +245,20 @@ describe('FactoryFlowchart interactive horizontal workflow canvas', () => {
     expect(zoomResetBtn.text()).not.toBe(beforePct);
     await zoomResetBtn.trigger('click');
     expect(zoomResetBtn.text()).toBe('100%');
+
+    // Plain mouse wheel directly zooms the flowchart (no Ctrl required)
+    const viewport = wrapper.get('[data-testid="factory-swimlanes"]');
+    const zoomInEv = new WheelEvent('wheel', { deltaY: -120, clientX: 400, clientY: 200, cancelable: true });
+    viewport.element.dispatchEvent(zoomInEv);
+    await wrapper.vm.$nextTick();
+    expect(zoomInEv.defaultPrevented).toBe(true);
+    expect(Number(zoomResetBtn.text().replace('%', ''))).toBeGreaterThan(100);
+
+    const zoomOutEv = new WheelEvent('wheel', { deltaY: 240, clientX: 400, clientY: 200, cancelable: true });
+    viewport.element.dispatchEvent(zoomOutEv);
+    await wrapper.vm.$nextTick();
+    expect(zoomOutEv.defaultPrevented).toBe(true);
+    expect(Number(zoomResetBtn.text().replace('%', ''))).toBeLessThan(100);
   });
 
   it('renders empty state when mounted for an unconfirmed draft without any run', () => {
