@@ -4,6 +4,7 @@ import ElementPlus from 'element-plus';
 
 import type { FactoryRunView, RunDetail } from '@/api/types';
 import FactoryFlowchart from '@/components/FactoryFlowchart.vue';
+import StandardAssemblyTodo from '@/components/StandardAssemblyTodo.vue';
 import { buildWorkflowGraph } from '@/utils/workflowLayout';
 
 function makeRun(overrides: Partial<RunDetail> = {}): RunDetail {
@@ -276,5 +277,36 @@ describe('FactoryFlowchart interactive horizontal workflow canvas', () => {
     expect(wrapper.find('[data-testid="workflow-empty-draft"]').exists()).toBe(true);
     expect(wrapper.find('[data-testid="factory-preview-flow"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="factory-swimlanes"]').exists()).toBe(false);
+  });
+
+  it('removes overlapping top-right stepper from canvas and merges rich 7-stage factory checklist into StandardAssemblyTodo', async () => {
+    const flowWrapper = mount(FactoryFlowchart, {
+      props: {
+        run: makeRun(),
+        factoryData: makeFactory(),
+      },
+      global: { plugins: [ElementPlus] },
+    });
+    expect(flowWrapper.find('.wf-hud-top-right').exists()).toBe(false);
+
+    const todoWrapper = mount(StandardAssemblyTodo, {
+      props: {
+        run: makeRun(),
+        factoryData: makeFactory(),
+        runMode: 'factory',
+      },
+      global: { plugins: [ElementPlus] },
+    });
+
+    await todoWrapper.get('[data-testid="standard-todo-toggle"]').trigger('click');
+    const popover = todoWrapper.get('[data-testid="standard-todo-popover"]');
+    expect(popover.text()).toContain('异步工厂装配清单');
+    expect(popover.text()).toContain('1. 冻结规格载入');
+    expect(popover.text()).toContain('3. 后端并行部门泳道');
+    expect(popover.text()).toContain('7. 交付产物打包');
+    expect(popover.find('[data-testid="todo-lane-backend-inventory"]').exists()).toBe(true);
+
+    await popover.get('[data-testid="todo-lane-backend-inventory"]').trigger('click');
+    expect(todoWrapper.emitted('select-node')?.[0]).toEqual(['be-inventory', 'inventory']);
   });
 });

@@ -13,7 +13,6 @@ import {
   buildWorkflowGraph,
   DEPT_STATUS_LABELS,
   FACTORY_PHASE_LABELS,
-  STANDARD_STAGES,
   type WorkflowEdge,
   type WorkflowNode,
   type WorkflowNodeState,
@@ -60,33 +59,6 @@ const isLiveRunning = computed(() => {
     props.run.status !== 'FAILED' &&
     props.run.status !== 'CANCELLED'
   );
-});
-
-const FACTORY_STAGE_PILLS = [
-  { id: 'spec', idx: 1, label: '规格', stateKey: 'spec' },
-  { id: 'blueprint', idx: 2, label: '蓝图', stateKey: 'beBlueprint' },
-  { id: 'group-backend', idx: 3, label: '后端并行', stateKey: 'beWorkshop' },
-  { id: 'be-verify', idx: 4, label: '后端验收', stateKey: 'beVerify' },
-  { id: 'group-frontend', idx: 5, label: '前端并行', stateKey: 'feWorkshop' },
-  { id: 'e2e', idx: 6, label: '全栈E2E', stateKey: 'e2e' },
-  { id: 'delivery', idx: 7, label: '打包交付', stateKey: 'delivery' },
-] as const;
-
-const stageNavItems = computed(() => {
-  if (isFactoryView.value) {
-    return FACTORY_STAGE_PILLS.map((p) => ({
-      id: p.id,
-      idx: p.idx,
-      label: p.label,
-      state: graph.value.stageStates[p.stateKey] ?? ('idle' as WorkflowNodeState),
-    }));
-  }
-  return STANDARD_STAGES.map((s) => ({
-    id: s.key,
-    idx: s.idx,
-    label: s.short,
-    state: graph.value.stageStates[s.key] ?? ('idle' as WorkflowNodeState),
-  }));
 });
 
 const currentStepSummary = computed(() => {
@@ -311,22 +283,11 @@ function focusActiveNode(animate = true): void {
   focusOnTargetId(graph.value.activeNodeId, animate);
 }
 
-function onStagePillClick(pillId: string): void {
-  followActive.value = false;
-  focusOnTargetId(pillId, true);
-  if (pillId === 'group-backend') {
-    const firstBe = graph.value.nodes.find((n) => n.phase === 'backend' && n.kind === 'department');
-    if (firstBe) emit('select-node', firstBe.id, firstBe.moduleHint);
-  } else if (pillId === 'group-frontend') {
-    const firstFe = graph.value.nodes.find((n) => n.phase === 'frontend' && n.kind === 'department');
-    if (firstFe) emit('select-node', firstFe.id, firstFe.moduleHint);
-  } else {
-    emit('select-node', pillId);
-  }
-}
+let lastInternalSelectedId: string | null = null;
 
 function onNodeClick(node: WorkflowNode): void {
   if (node.kind === 'placeholder') return;
+  lastInternalSelectedId = node.id;
   emit('select-node', node.id, node.moduleHint);
 }
 
@@ -416,6 +377,20 @@ const zoomPercent = computed(() => Math.round(zoom.value * 100));
 function edgeParticleDur(edge: WorkflowEdge): string {
   return edge.state === 'warn' ? '1.35s' : '1.8s';
 }
+
+watch(
+  () => props.selectedNode,
+  (nodeId) => {
+    if (!nodeId) return;
+    if (nodeId === lastInternalSelectedId) {
+      lastInternalSelectedId = null;
+      return;
+    }
+    // 当用户从顶栏装配清单点击某个阶段/部门时，平滑定位画布至该节点
+    followActive.value = false;
+    void nextTick(() => focusOnTargetId(nodeId, true));
+  },
+);
 
 watch(
   () => [graph.value.activeNodeId, graph.value.mode, graph.value.nodes.length],
@@ -546,23 +521,6 @@ onUnmounted(() => {
             :style="{ width: `${graph.progressPercent}%` }"
           />
         </div>
-      </div>
-
-      <!-- Floating Top-Right Quick Stage Jump Stepper -->
-      <div class="wf-hud wf-hud-top-right" role="navigation" aria-label="工作流阶段导航">
-        <button
-          v-for="item in stageNavItems"
-          :key="item.id"
-          type="button"
-          class="stepper-pill"
-          :class="`state-${item.state}`"
-          :title="`定位到阶段 ${item.idx}：${item.label}`"
-          @click="onStagePillClick(item.id)"
-        >
-          <span class="stepper-dot" />
-          <span class="af-mono stepper-idx">{{ item.idx }}</span>
-          <span>{{ item.label }}</span>
-        </button>
       </div>
 
       <!-- Transformed Workflow Stage (Groups + SVG Bezier Edges + Nodes) -->
@@ -1018,17 +976,6 @@ onUnmounted(() => {
   flex-shrink: 0;
 }
 
-.wf-hud-top-right {
-  top: 12px;
-  right: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  padding: 5px 7px;
-  max-width: calc(100% - 24px);
-}
-
 .wf-hud-bottom-left {
   left: 12px;
   bottom: 12px;
@@ -1133,72 +1080,6 @@ onUnmounted(() => {
 
 .banner-progress-fill.fill-warn {
   background: var(--af-warn);
-}
-
-/* Quick-Jump Horizontal Stepper */
-.stepper-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border-radius: 99px;
-  border: 1px solid var(--af-border);
-  background: var(--af-bg);
-  color: var(--af-muted);
-  font-size: 10.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
-}
-
-.stepper-pill:hover {
-  border-color: var(--af-accent-border);
-  color: var(--af-fg);
-}
-
-.stepper-dot {
-  width: 5.5px;
-  height: 5.5px;
-  border-radius: 99px;
-  background: var(--af-border-strong);
-}
-
-.stepper-pill.state-done {
-  border-color: var(--af-ok-border);
-  color: var(--af-ok);
-}
-
-.stepper-pill.state-done .stepper-dot {
-  background: var(--af-ok);
-}
-
-.stepper-pill.state-active {
-  border-color: var(--af-accent);
-  background: var(--af-accent-soft);
-  color: var(--af-accent);
-  font-weight: 600;
-}
-
-.stepper-pill.state-active .stepper-dot {
-  background: var(--af-accent);
-  animation: wf-dot-blink 1.4s ease-in-out infinite;
-}
-
-.stepper-pill.state-warn {
-  border-color: var(--af-warn-border);
-  background: var(--af-warn-soft);
-  color: var(--af-warn);
-  font-weight: 600;
-}
-
-.stepper-pill.state-warn .stepper-dot {
-  background: var(--af-warn);
-  animation: wf-dot-blink 1.1s ease-in-out infinite;
-}
-
-.stepper-idx {
-  font-size: 9.5px;
-  opacity: 0.8;
 }
 
 /* ================= STAGE & SVG EDGES ================= */
@@ -1822,12 +1703,6 @@ onUnmounted(() => {
   }
 }
 
-@media (max-width: 1180px) {
-  .wf-hud-top-right {
-    display: none;
-  }
-}
-
 @media (max-width: 780px) {
   .wf-hud-bottom-left {
     display: none;
@@ -1842,8 +1717,6 @@ onUnmounted(() => {
   .state-active > .wf-node-rail,
   .state-warn > .wf-node-rail,
   .banner-progress-fill.fill-live::after,
-  .stepper-pill.state-active .stepper-dot,
-  .stepper-pill.state-warn .stepper-dot,
   .step-active,
   .follow-dot {
     animation: none !important;

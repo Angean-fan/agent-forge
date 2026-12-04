@@ -1096,6 +1096,7 @@ watch(() => props.id, loadAll, { immediate: true });
           :run="liveRunDetail"
           :factory-data="liveFactoryData"
           :spec="spec"
+          :run-mode="runMode"
           :selected-node="selectedNode"
           @select-node="onFlowNodeSelect"
         />
