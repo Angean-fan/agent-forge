@@ -13,7 +13,6 @@ import type {
   ModelRoleUpdateItem,
 } from '@/api/types';
 import {
-  addCustomModelPreset,
   batchAddCustomModelPresets,
   deleteCustomModelPreset,
   deleteModelBundle,
@@ -44,16 +43,13 @@ const TOOL_REQUIRED_ROLES = new Set(['coding', 'complex_repair', 'dept_coder', '
 
 const modelError = ref('');
 const showApiKey = ref(false);
-const showManualAdd = ref(false);
 const showAdvanced = ref(false);
 
-// 连接表单（CC Switch 风格：填 BASE_URL 与 API_KEY -> 自动拉取模型 -> 测活/批量添加）
+// 连接表单（CC Switch 风格：填 BASE_URL 与 API_KEY -> 主动拉取模型 -> 测活/批量添加）
 const connectionForm = reactive({
   base_url: 'https://api.deepseek.com/v1',
   api_key: '',
   provider: 'openai_compatible',
-  manual_model: '',
-  manual_name: '',
   supports_tools: true,
   max_output_tokens: 8192,
   timeout_seconds: 180,
@@ -69,7 +65,6 @@ const selectedDiscoveredIds = ref<string[]>([]);
 
 // 增删与测活状态
 const savingBatch = ref(false);
-const savingManual = ref(false);
 const deletingPresetId = ref<string | null>(null);
 const updatingRole = ref<string | null>(null);
 const probingKeys = reactive<Record<string, boolean>>({});
@@ -290,17 +285,12 @@ async function onDiscoverModels(): Promise<void> {
     discoverSearch.value = '';
     selectedDiscoveredIds.value = [];
     if (!res.models.length) {
-      modelError.value = '接口连接成功，但未返回可用模型列表，可点击「手动添加」直接填写模型名。';
-      showManualAdd.value = true;
+      modelError.value = '接口连接成功，但未返回可用模型列表，请检查 BASE_URL 或 API_KEY 权限。';
     } else {
       ElMessage.success(`拉取成功，共发现 ${res.models.length} 个模型（${res.latency_ms} ms）`);
     }
   } catch (error) {
-    const msg = describeError(error).message;
-    modelError.value = msg;
-    if (msg.includes('404')) {
-      showManualAdd.value = true;
-    }
+    modelError.value = describeError(error).message;
   } finally {
     discovering.value = false;
   }
@@ -343,38 +333,6 @@ async function onBatchAddSelected(): Promise<void> {
     modelError.value = describeError(error).message;
   } finally {
     savingBatch.value = false;
-  }
-}
-
-async function onAddManualModel(): Promise<void> {
-  const baseUrl = connectionForm.base_url.trim();
-  const apiKey = connectionForm.api_key.trim();
-  const model = connectionForm.manual_model.trim();
-  if (!baseUrl || !apiKey || !model) {
-    modelError.value = '请完整填写 BASE_URL、API_KEY 与模型名称。';
-    return;
-  }
-  savingManual.value = true;
-  modelError.value = '';
-  try {
-    const displayName = connectionForm.manual_name.trim() || model;
-    await addCustomModelPreset({
-      name: displayName,
-      provider: connectionForm.provider.trim() || 'openai_compatible',
-      model,
-      base_url: baseUrl,
-      api_key: apiKey,
-      supports_tools: connectionForm.supports_tools,
-      max_output_tokens: connectionForm.max_output_tokens || 8192,
-      timeout_seconds: connectionForm.timeout_seconds || 180,
-    });
-    ElMessage.success(`已添加自定义模型「${displayName}」`);
-    connectionForm.manual_model = '';
-    connectionForm.manual_name = '';
-  } catch (error) {
-    modelError.value = describeError(error).message;
-  } finally {
-    savingManual.value = false;
   }
 }
 
@@ -586,23 +544,6 @@ watch(
                 <h3 class="mm-section-title">自定义模型配置</h3>
                 <span class="mm-count-pill af-mono">{{ customModels.length }}</span>
               </div>
-              <div class="mm-head-links">
-                <button
-                  type="button"
-                  class="mm-text-btn"
-                  data-testid="toggle-manual-add-btn"
-                  @click="showManualAdd = !showManualAdd"
-                >
-                  {{ showManualAdd ? '收起手动添加' : '手动输入模型' }}
-                </button>
-                <button
-                  type="button"
-                  class="mm-text-btn"
-                  @click="showAdvanced = !showAdvanced"
-                >
-                  {{ showAdvanced ? '收起高级参数' : '高级参数' }}
-                </button>
-              </div>
             </div>
 
             <!-- BASE_URL & API_KEY Connection Card -->
@@ -654,95 +595,71 @@ watch(
                 </div>
               </div>
 
-              <!-- Optional Manual Model Input (Fallback when /models is disabled) -->
-              <div v-if="showManualAdd" class="mm-manual-bar" data-testid="manual-model-form">
-                <label class="mm-field">
-                  <span class="mm-field-label">模型名称 <em class="mm-req">*</em></span>
-                  <input
-                    v-model="connectionForm.manual_model"
-                    type="text"
-                    class="mm-input af-mono"
-                    placeholder="例如 deepseek-chat / qwen3-coder-plus"
-                    data-testid="preset-model-input"
-                  />
-                </label>
-                <label class="mm-field">
-                  <span class="mm-field-label">显示名称（可选）</span>
-                  <input
-                    v-model="connectionForm.manual_name"
-                    type="text"
-                    class="mm-input"
-                    placeholder="默认同模型名称"
-                    data-testid="preset-name-input"
-                  />
-                </label>
-                <div class="mm-manual-ops">
-                  <button
-                    type="button"
-                    class="mm-btn-ghost"
-                    :disabled="Boolean(probingKeys[`draft:${connectionForm.manual_model.trim()}`])"
-                    data-testid="probe-manual-btn"
-                    @click="onProbeCandidateModel(connectionForm.manual_model)"
-                  >
-                    {{ probingKeys[`draft:${connectionForm.manual_model.trim()}`] ? '测试中...' : '测试连接' }}
-                  </button>
-                  <button
-                    type="button"
-                    class="mm-btn-primary"
-                    :disabled="savingManual"
-                    data-testid="submit-custom-model-btn"
-                    @click="onAddManualModel"
-                  >
-                    {{ savingManual ? '添加中...' : '添加模型' }}
-                  </button>
-                </div>
-                <div
-                  v-if="connectionForm.manual_model.trim() && probeResults[`draft:${connectionForm.manual_model.trim()}`]"
-                  class="mm-manual-probe-row"
+              <!-- Collapsible Advanced Parameters Dropdown inside Custom Model Config -->
+              <div class="mm-adv-dropdown" :class="{ open: showAdvanced }" data-testid="advanced-params-dropdown">
+                <button
+                  type="button"
+                  class="mm-adv-trigger"
+                  :aria-expanded="showAdvanced"
+                  data-testid="toggle-advanced-params-btn"
+                  @click="showAdvanced = !showAdvanced"
                 >
-                  <span
-                    class="mm-probe-pill"
-                    :class="probeResults[`draft:${connectionForm.manual_model.trim()}`].ok ? 'pill-ok' : 'pill-err'"
-                  >
-                    {{ probeResults[`draft:${connectionForm.manual_model.trim()}`].message }}
+                  <span class="mm-adv-trigger-left">
+                    <span class="mm-adv-title">高级参数</span>
+                    <span class="mm-adv-summary af-mono">
+                      {{ connectionForm.provider || 'openai_compatible' }} ·
+                      {{ connectionForm.max_output_tokens || 8192 }} tok ·
+                      {{ connectionForm.timeout_seconds || 180 }}s ·
+                      {{ connectionForm.supports_tools ? '支持工具' : '纯文本' }}
+                    </span>
                   </span>
-                </div>
-              </div>
+                  <svg
+                    class="mm-adv-chevron"
+                    :class="{ rotated: showAdvanced }"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    aria-hidden="true"
+                  >
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
 
-              <!-- Optional Advanced Parameters -->
-              <div v-if="showAdvanced" class="mm-advanced-grid">
-                <label class="mm-field">
-                  <span class="mm-field-label">提供方 (provider)</span>
-                  <input
-                    v-model="connectionForm.provider"
-                    type="text"
-                    class="mm-input af-mono"
-                    placeholder="openai_compatible"
-                    data-testid="preset-provider-input"
-                  />
-                </label>
-                <label class="mm-field">
-                  <span class="mm-field-label">最大输出 Token</span>
-                  <input
-                    v-model.number="connectionForm.max_output_tokens"
-                    type="number"
-                    min="256"
-                    class="mm-input af-mono"
-                  />
-                </label>
-                <label class="mm-field">
-                  <span class="mm-field-label">超时（秒）</span>
-                  <input
-                    v-model.number="connectionForm.timeout_seconds"
-                    type="number"
-                    min="10"
-                    class="mm-input af-mono"
-                  />
-                </label>
-                <label class="mm-check">
-                  <input v-model="connectionForm.supports_tools" type="checkbox" />
-                  <span>支持工具调用 (supports_tools)</span>
-                </label>
+                <div v-if="showAdvanced" class="mm-advanced-grid" data-testid="advanced-params-body">
+                  <label class="mm-field">
+                    <span class="mm-field-label">提供方 (provider)</span>
+                    <input
+                      v-model="connectionForm.provider"
+                      type="text"
+                      class="mm-input af-mono"
+                      placeholder="openai_compatible"
+                      data-testid="preset-provider-input"
+                    />
+                  </label>
+                  <label class="mm-field">
+                    <span class="mm-field-label">最大输出 Token</span>
+                    <input
+                      v-model.number="connectionForm.max_output_tokens"
+                      type="number"
+                      min="256"
+                      class="mm-input af-mono"
+                    />
+                  </label>
+                  <label class="mm-field">
+                    <span class="mm-field-label">超时（秒）</span>
+                    <input
+                      v-model.number="connectionForm.timeout_seconds"
+                      type="number"
+                      min="10"
+                      class="mm-input af-mono"
+                    />
+                  </label>
+                  <label class="mm-check">
+                    <input v-model="connectionForm.supports_tools" type="checkbox" />
+                    <span>支持工具调用 (supports_tools)</span>
+                  </label>
+                </div>
               </div>
 
               <div class="mm-security-hint">
@@ -1301,31 +1218,79 @@ watch(
   color: var(--af-fg);
 }
 
-.mm-manual-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr) auto;
-  gap: 10px 12px;
-  align-items: end;
-  padding-top: 10px;
-  border-top: 1px dashed var(--af-border);
+.mm-adv-dropdown {
+  border-radius: 8px;
+  border: 1px solid var(--af-border);
+  background: var(--af-surface);
+  overflow: hidden;
+  transition: border-color 140ms ease;
 }
 
-.mm-manual-ops {
-  display: inline-flex;
+.mm-adv-dropdown.open {
+  border-color: var(--af-border-strong);
+}
+
+.mm-adv-trigger {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 8px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--af-fg);
+  transition: background-color 120ms ease;
+}
+
+.mm-adv-trigger:hover {
+  background: var(--af-surface-hover);
+}
+
+.mm-adv-trigger-left {
+  display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
 }
 
-.mm-manual-probe-row {
-  grid-column: 1 / -1;
+.mm-adv-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--af-fg-secondary);
+  flex-shrink: 0;
+}
+
+.mm-adv-summary {
+  font-size: 11px;
+  color: var(--af-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mm-adv-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--af-muted);
+  flex-shrink: 0;
+  transition: transform 160ms ease;
+}
+
+.mm-adv-chevron.rotated {
+  transform: rotate(180deg);
 }
 
 .mm-advanced-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px 12px;
-  padding-top: 8px;
-  border-top: 1px dashed var(--af-border);
+  padding: 10px 11px 11px;
+  border-top: 1px solid var(--af-border);
+  background: var(--af-surface-2);
   align-items: end;
 }
 
@@ -1833,7 +1798,6 @@ watch(
 
 @media (max-width: 820px) {
   .mm-connect-grid,
-  .mm-manual-bar,
   .mm-advanced-grid,
   .mm-role-grid {
     grid-template-columns: 1fr;

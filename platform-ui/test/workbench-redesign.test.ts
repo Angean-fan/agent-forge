@@ -270,6 +270,13 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
 
     const modal = wrapper.get('[data-testid="model-config-modal"]');
     expect(modal.find('[data-testid="custom-models-section"]').exists()).toBe(true);
+    expect(modal.find('[data-testid="toggle-manual-add-btn"]').exists()).toBe(false);
+    expect(modal.find('[data-testid="manual-model-form"]').exists()).toBe(false);
+    expect(modal.find('[data-testid="advanced-params-dropdown"]').exists()).toBe(true);
+    expect(modal.find('[data-testid="advanced-params-body"]').exists()).toBe(false);
+    await wrapper.get('[data-testid="toggle-advanced-params-btn"]').trigger('click');
+    await nextTick();
+    expect(wrapper.find('[data-testid="advanced-params-body"]').exists()).toBe(true);
     expect(modal.find('[data-testid="role-model-allocation-section"]').exists()).toBe(true);
     // 角色区域仅保留下拉选择，不展示启用/停用标签或角色高级编辑器
     const roleSection = modal.get('[data-testid="role-model-allocation-section"]');
