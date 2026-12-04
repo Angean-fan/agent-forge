@@ -1000,22 +1000,57 @@ watch(() => props.id, loadAll, { immediate: true });
         <div class="stage-switch">
           <button
             type="button"
-            class="seg-pill"
+            class="seg-pill seg-icon-btn"
             :class="{ active: centerView === 'chat' }"
+            title="对话反问流"
+            aria-label="对话反问流"
             data-testid="center-tab-chat"
             @click="centerView = 'chat'"
           >
-            对话反问流
+            <!-- 微信风格双气泡交流图标 -->
+            <svg
+              class="stage-tab-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9.5 4.5C5.36 4.5 2 7.36 2 10.9c0 1.96 1.04 3.72 2.68 4.9L4 18.8l3.2-1.28c.74.19 1.51.28 2.3.28 4.14 0 7.5-2.86 7.5-6.4S13.64 4.5 9.5 4.5Z" />
+              <circle cx="7.2" cy="10.8" r="0.9" fill="currentColor" stroke="none" />
+              <circle cx="11.8" cy="10.8" r="0.9" fill="currentColor" stroke="none" />
+              <path d="M16.9 11.4c2.92.54 5.1 2.7 5.1 5.3 0 1.48-.78 2.82-2.02 3.72l.52 2.28-2.46-.98c-.62.15-1.28.23-1.94.23-2.96 0-5.4-1.76-5.9-4.1" />
+            </svg>
           </button>
           <button
             v-if="canShowFlowchartTab"
             type="button"
-            class="seg-pill"
+            class="seg-pill seg-icon-btn"
             :class="{ active: centerView === 'flowchart' }"
+            title="工厂组装流程图"
+            aria-label="工厂组装流程图"
             data-testid="center-tab-flowchart"
             @click="centerView = 'flowchart'"
           >
-            工厂组装流程图
+            <!-- 横向分支工作流/流程图图标 -->
+            <svg
+              class="stage-tab-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2.5" y="9" width="5.5" height="6" rx="1.5" />
+              <rect x="16" y="3.5" width="5.5" height="6" rx="1.5" />
+              <rect x="16" y="14.5" width="5.5" height="6" rx="1.5" />
+              <path d="M8 12h3.5c1.1 0 1.5-.6 1.5-1.5V8c0-.9.5-1.5 1.5-1.5H16" />
+              <path d="M8 12h3.5c1.1 0 1.5.6 1.5 1.5V16c0 .9.5 1.5 1.5 1.5H16" />
+            </svg>
           </button>
         </div>
 
@@ -1941,6 +1976,27 @@ watch(() => props.id, loadAll, { immediate: true });
   padding: 4px 10px;
   border-radius: 5px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.seg-pill:hover:not(.active) {
+  color: var(--af-fg);
+  background: var(--af-surface-hover);
+}
+
+.seg-icon-btn {
+  width: 30px;
+  height: 26px;
+  padding: 0;
+}
+
+.stage-tab-icon {
+  width: 16px;
+  height: 16px;
+  display: block;
 }
 
 .seg-pill.active {

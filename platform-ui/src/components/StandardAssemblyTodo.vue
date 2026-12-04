@@ -117,20 +117,38 @@ onUnmounted(() => {
       class="todo-trigger"
       :class="{ open, active: hasActive, warn: hasWarn, done: doneCount === STANDARD_STAGES.length }"
       :aria-expanded="open"
+      :title="`装配清单（${doneCount}/${STANDARD_STAGES.length}）`"
+      aria-label="装配清单"
       data-testid="standard-todo-toggle"
       @click.stop="open = !open"
     >
+      <!-- 文本文档小图标 -->
+      <svg
+        class="todo-doc-icon"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.8"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z" />
+        <polyline points="14 2 14 8 20 8" />
+        <line x1="8" y1="13" x2="16" y2="13" />
+        <line x1="8" y1="17" x2="13.5" y2="17" />
+        <line x1="8" y1="9" x2="10.5" y2="9" />
+      </svg>
       <span
-        class="todo-dot"
+        v-if="hasActive || hasWarn || doneCount === STANDARD_STAGES.length"
+        class="todo-status-badge"
         :class="{
           'dot-ok': doneCount === STANDARD_STAGES.length,
           'dot-warn': hasWarn,
           'dot-active': hasActive,
         }"
+        aria-hidden="true"
       />
-      <span class="todo-title">装配清单</span>
-      <span class="af-mono todo-progress">{{ doneCount }}/{{ STANDARD_STAGES.length }}</span>
-      <span class="todo-caret">{{ open ? '▾' : '▸' }}</span>
     </button>
 
     <div v-if="open" class="todo-popover" data-testid="standard-todo-popover">
@@ -177,59 +195,55 @@ onUnmounted(() => {
 }
 
 .todo-trigger {
+  position: relative;
+  width: 30px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0;
   border-radius: 7px;
   border: 1px solid var(--af-border-strong);
   background: var(--af-surface-2);
-  color: var(--af-fg);
+  color: var(--af-fg-secondary);
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   cursor: pointer;
-  font-size: 11.5px;
-  font-weight: 500;
-  transition: border-color 140ms ease, background 140ms ease;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease;
 }
 
 .todo-trigger:hover,
 .todo-trigger.open {
   border-color: var(--af-accent-border);
   background: var(--af-surface-hover);
-}
-
-.todo-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-  background: var(--af-muted);
-  flex-shrink: 0;
-}
-
-.todo-dot.dot-active {
-  background: var(--af-accent);
-}
-
-.todo-dot.dot-ok {
-  background: var(--af-ok);
-}
-
-.todo-dot.dot-warn {
-  background: var(--af-warn);
-}
-
-.todo-title {
   color: var(--af-fg);
 }
 
-.todo-progress {
-  font-size: 11px;
-  color: var(--af-muted);
+.todo-doc-icon {
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 
-.todo-caret {
-  font-size: 10px;
-  color: var(--af-muted);
+.todo-status-badge {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  border: 1px solid var(--af-surface-2);
+  background: var(--af-muted);
+}
+
+.todo-status-badge.dot-active {
+  background: var(--af-accent);
+}
+
+.todo-status-badge.dot-ok {
+  background: var(--af-ok);
+}
+
+.todo-status-badge.dot-warn {
+  background: var(--af-warn);
 }
 
 .todo-popover {
