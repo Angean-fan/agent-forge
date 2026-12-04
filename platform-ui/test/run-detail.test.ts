@@ -137,7 +137,11 @@ describe('RunDetailView', () => {
 
     expect(runsApi.get).toHaveBeenCalledTimes(2);
     expect(runsApi.events).toHaveBeenLastCalledWith(5, 2); // 只取新事件
-    expect(wrapper.findAll('[data-testid="event-list"] li')).toHaveLength(3);
+    const eventItems = wrapper.findAll('[data-testid="event-list"] li');
+    expect(eventItems).toHaveLength(3);
+    // 事件流逆序展示：最新事件（#3）排在最上方，最早事件（#1）排在最下方
+    expect(eventItems[0].text()).toContain('#3');
+    expect(eventItems[2].text()).toContain('#1');
     expect(wrapper.text()).toContain('装配源码');
     expect(wrapper.text()).toContain('stage');
   });

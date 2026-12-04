@@ -1,11 +1,18 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+
 import type { RunEvent } from '@/api/types';
 import { formatDateTime } from '@/utils/format';
 
-defineProps<{
+const props = defineProps<{
   events: RunEvent[];
   runId?: number | null;
 }>();
+
+// 逆序展示：最新（sequence 最大）的事件排在最顶部，方便第一时间定位故障
+const reversedEvents = computed(() =>
+  [...props.events].sort((a, b) => b.sequence - a.sequence),
+);
 
 function eventSummary(event: RunEvent): string {
   const keys = Object.keys(event.payload);
@@ -26,10 +33,16 @@ function eventSummary(event: RunEvent): string {
     </div>
 
     <ul v-else class="event-list" data-testid="event-list">
-      <li v-for="event in events" :key="event.sequence" class="event-item">
+      <li
+        v-for="(event, idx) in reversedEvents"
+        :key="event.sequence"
+        class="event-item"
+        :class="{ latest: idx === 0 }"
+      >
         <div class="event-top">
           <span class="event-seq af-mono">#{{ event.sequence }}</span>
           <el-tag size="small" disable-transitions>{{ event.type }}</el-tag>
+          <span v-if="idx === 0" class="latest-badge">最新</span>
           <span class="event-time af-mono">{{ formatDateTime(event.created_at) }}</span>
         </div>
         <div class="event-payload af-mono">{{ eventSummary(event) }}</div>
@@ -97,6 +110,19 @@ function eventSummary(event: RunEvent): string {
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.event-item.latest {
+  border-color: var(--af-accent-border);
+}
+
+.latest-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: var(--af-accent-soft);
+  color: var(--af-accent);
 }
 
 .event-top {
