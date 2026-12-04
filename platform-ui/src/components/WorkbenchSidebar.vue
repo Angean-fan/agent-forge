@@ -4,7 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 
 import { ElMessage, ElMessageBox } from 'element-plus';
 
-import { profilesApi, runsApi } from '@/api/client';
+import { runsApi } from '@/api/client';
 import type {
   FactoryRoutingRole,
   ProfileOption,
@@ -13,7 +13,6 @@ import type {
   RunView,
 } from '@/api/types';
 import ModelConfigModal from '@/components/ModelConfigModal.vue';
-import SafeText from '@/components/SafeText.vue';
 import {
   deleteProject,
   deleteProjectRun,
@@ -44,9 +43,23 @@ const modelModalOpen = computed({
   set: (val: boolean) => setModelConfigModalOpen(val),
 });
 
-// 技术选型 AI 解释
-const explainingProfileId = ref<string | null>(null);
-const profileExplanation = ref('');
+const PROFILE_STATIC_DESCRIPTIONS: Record<string, string> = {
+  'demo-ts-mp':
+    'TypeScript 强类型前端 + MyBatis-Plus，单表 CRUD 零样板代码、类型安全度高，适合中大型后台与团队协作（默认推荐）。',
+  'demo-js-mp':
+    'JavaScript 轻量前端 + MyBatis-Plus，上手门槛低、迭代快，适合快速原型验证与轻量管理系统。',
+  'demo-ts-mb':
+    'TypeScript 前端 + 原生 MyBatis，SQL 显式可控，适合复杂多表查询与精细性能调优场景。',
+  'demo-js-mb':
+    'JavaScript 前端 + 原生 MyBatis，结构简洁直观、SQL 显式清晰，适合传统 Java Web 团队直接维护。',
+};
+
+function profileStaticSummary(opt: ProfileOption): string {
+  const staticDesc = PROFILE_STATIC_DESCRIPTIONS[opt.profile_id];
+  if (staticDesc) return staticDesc;
+  if (opt.notes.length) return opt.notes.join('；');
+  return `${formatFrontendStack(opt.frontend_language)} + Spring Boot (${opt.orm ?? 'MyBatis-Plus'}) 认证全栈技术底座。`;
+}
 
 const filteredProjects = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
@@ -311,23 +324,6 @@ function goNewProject(): void {
 
 function onModeChange(mode: RunMode): void {
   setDefaultRunMode(mode);
-}
-
-async function onExplainProfile(option: ProfileOption): Promise<void> {
-  const targetProjectId = workspace.activeProjectId ?? workspace.projects[0]?.id;
-  if (!targetProjectId) {
-    ElMessage.warning('请先创建项目后再获取 AI 选型解释');
-    return;
-  }
-  explainingProfileId.value = option.profile_id;
-  try {
-    const res = await profilesApi.explain(targetProjectId, option.profile_id);
-    profileExplanation.value = `${option.profile_id}: ${res.explanation}`;
-  } catch (error) {
-    ElMessage.error(describeError(error).message);
-  } finally {
-    explainingProfileId.value = null;
-  }
 }
 
 watch(
@@ -684,15 +680,7 @@ onMounted(() => {
               <span class="sb-tech-tag">{{ formatFrontendStack(opt.frontend_language) }}</span>
               <span class="sb-tech-tag">Spring Boot + {{ opt.orm ?? 'MyBatis-Plus' }}</span>
             </div>
-            <p v-if="opt.notes.length" class="sb-profile-note">{{ opt.notes[0] }}</p>
-            <button
-              type="button"
-              class="sb-link-btn"
-              :disabled="explainingProfileId === opt.profile_id"
-              @click="onExplainProfile(opt)"
-            >
-              {{ explainingProfileId === opt.profile_id ? '生成解释中...' : 'AI 通俗解释' }}
-            </button>
+            <p class="sb-profile-note">{{ profileStaticSummary(opt) }}</p>
           </div>
         </div>
         <div v-else class="sb-profile-list">
@@ -705,6 +693,7 @@ onMounted(() => {
               <span class="sb-tech-tag">Vue 3 + TypeScript</span>
               <span class="sb-tech-tag">Spring Boot + MyBatis-Plus</span>
             </div>
+            <p class="sb-profile-note">{{ PROFILE_STATIC_DESCRIPTIONS['demo-ts-mp'] }}</p>
           </div>
           <div class="sb-profile-item">
             <div class="sb-profile-top">
@@ -714,6 +703,7 @@ onMounted(() => {
               <span class="sb-tech-tag">Vue 3 + JavaScript</span>
               <span class="sb-tech-tag">Spring Boot + MyBatis-Plus</span>
             </div>
+            <p class="sb-profile-note">{{ PROFILE_STATIC_DESCRIPTIONS['demo-js-mp'] }}</p>
           </div>
           <div class="sb-profile-item">
             <div class="sb-profile-top">
@@ -723,10 +713,8 @@ onMounted(() => {
               <span class="sb-tech-tag">Vue 3 + TypeScript</span>
               <span class="sb-tech-tag">Spring Boot + MyBatis</span>
             </div>
+            <p class="sb-profile-note">{{ PROFILE_STATIC_DESCRIPTIONS['demo-ts-mb'] }}</p>
           </div>
-        </div>
-        <div v-if="profileExplanation" class="sb-explain-box">
-          <SafeText :text="profileExplanation" />
         </div>
       </div>
     </div>
@@ -1332,15 +1320,6 @@ onMounted(() => {
   font-size: 11px;
   line-height: 1.45;
   color: var(--af-muted);
-}
-
-.sb-explain-box {
-  font-size: 11.5px;
-  padding: 8px;
-  border-radius: 7px;
-  background: var(--af-surface-2);
-  border: 1px solid var(--af-accent-border);
-  color: var(--af-fg-secondary);
 }
 
 .sb-model-config-btn {

@@ -259,6 +259,8 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     expect(panelChildren[0].attributes('data-testid')).toBe('sidebar-model-entry-card');
     expect(toolsPanel.find('[data-testid="sidebar-tech-profiles"]').exists()).toBe(true);
     expect(toolsPanel.text()).toContain('demo-ts-mp@0.3');
+    expect(toolsPanel.text()).toContain('TypeScript 强类型前端 + MyBatis-Plus');
+    expect(toolsPanel.text()).not.toContain('AI 通俗解释');
     expect(toolsPanel.find('[data-testid="open-model-config-btn"]').text()).toContain('模型配置');
     expect(toolsPanel.find('[data-testid="model-role-dept_coder"]').exists()).toBe(false);
     expect(toolsPanel.find('[data-testid="role-model-select-dept_coder"]').exists()).toBe(false);
