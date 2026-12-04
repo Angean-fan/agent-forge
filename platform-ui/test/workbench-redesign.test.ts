@@ -277,6 +277,16 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     expect(roleSection.find('[data-testid="edit-role-model"]').exists()).toBe(false);
     expect(roleSection.text()).not.toContain('启用');
     expect(roleSection.text()).not.toContain('停用');
+
+    // 点击遮罩层或按 Esc 不会意外关闭弹窗，必须点击右上角叉号
+    await modal.trigger('click');
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await nextTick();
+    expect(wrapper.find('[data-testid="model-config-modal"]').exists()).toBe(true);
+
+    await modal.get('[data-testid="close-model-config-modal"]').trigger('click');
+    await nextTick();
+    expect(wrapper.find('[data-testid="model-config-modal"]').exists()).toBe(false);
   });
 
   it('renders 2:5:3 workbench layout with one-click theme toggle on authenticated routes', async () => {

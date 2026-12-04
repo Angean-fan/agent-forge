@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 
 import { ElMessage } from 'element-plus';
 
@@ -522,12 +522,6 @@ async function onSelectPresetForRole(role: ModelRoleConfig, presetId: string): P
   }
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && props.modelValue) {
-    closeModal();
-  }
-}
-
 watch(
   () => props.modelValue,
   (open) => {
@@ -543,14 +537,6 @@ watch(
     }
   },
 );
-
-onMounted(() => {
-  window.addEventListener('keydown', onKeydown);
-});
-
-onUnmounted(() => {
-  window.removeEventListener('keydown', onKeydown);
-});
 </script>
 
 <template>
@@ -562,7 +548,6 @@ onUnmounted(() => {
       aria-modal="true"
       aria-labelledby="mm-dialog-title"
       data-testid="model-config-modal"
-      @click.self="closeModal"
     >
       <div class="mm-dialog">
         <!-- Modal Header -->
