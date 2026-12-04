@@ -1,56 +1,65 @@
 <template>
   <div class="profiles-scroll af-scroll">
     <div class="profiles">
-    <h1 class="page-title">技术选型组合</h1>
-    <p class="page-subtitle">已认证的前后端技术栈底座，点击「AI 通俗解释」可基于你的项目上下文生成选型说明。</p>
-    <el-alert v-if="error" :title="error" type="error" :closable="false" data-testid="profiles-error" class="err-box" />
+      <h1 class="page-title">技术选型组合</h1>
+      <p class="page-subtitle">已认证的前后端技术栈底座及各组合静态选型说明。</p>
+      <el-alert v-if="error" :title="error" type="error" :closable="false" data-testid="profiles-error" class="err-box" />
 
-    <div class="profiles-card">
-      <el-table v-loading="loading" :data="options" class="options">
-        <el-table-column label="组合" min-width="160">
-          <template #default="{ row }">
-            <span class="af-mono">{{ row.profile_id }}@{{ row.profile_version }}</span>
-            <el-tag v-if="row.recommended" type="success" size="small" class="tag">推荐</el-tag>
-          </template>
-        </el-table-column>
-        <el-table-column prop="frontend_language" label="前端" width="110" />
-        <el-table-column prop="orm" label="ORM" width="130" />
-        <el-table-column label="特点" min-width="200">
-          <template #default="{ row }">
-            <div v-for="note in row.notes" :key="note" class="note">
-              <SafeText :text="note" />
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="140">
-          <template #default="{ row }">
-            <el-button size="small" @click="onExplain(row)">AI 通俗解释</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </div>
-
-    <div v-if="explanation" class="explain" data-testid="profile-explanation">
-      <h2 class="section-title">选型说明</h2>
-      <SafeText :text="explanation" />
-    </div>
+      <div class="profiles-card">
+        <el-table v-loading="loading" :data="options" class="options">
+          <el-table-column label="组合" min-width="170">
+            <template #default="{ row }">
+              <span class="af-mono">{{ row.profile_id }}@{{ row.profile_version }}</span>
+              <el-tag v-if="row.recommended" type="success" size="small" class="tag">推荐</el-tag>
+            </template>
+          </el-table-column>
+          <el-table-column prop="frontend_language" label="前端" width="110" />
+          <el-table-column prop="orm" label="ORM" width="125" />
+          <el-table-column label="选型说明与特点" min-width="320">
+            <template #default="{ row }">
+              <div class="static-desc" data-testid="profile-static-desc">
+                <SafeText :text="staticSummary(row)" />
+              </div>
+              <div v-for="note in row.notes" :key="note" class="note">
+                <SafeText :text="note" />
+              </div>
+            </template>
+          </el-table-column>
+        </el-table>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ElMessage } from 'element-plus';
 import { onMounted, ref } from 'vue';
 
-import { ApiError, profilesApi, projectsApi } from '@/api/client';
+import { profilesApi } from '@/api/client';
 import type { ProfileOption } from '@/api/types';
 import SafeText from '@/components/SafeText.vue';
 import { setActiveHeaderContext } from '@/stores/workspace';
 
+const PROFILE_STATIC_DESCRIPTIONS: Record<string, string> = {
+  'demo-ts-mp':
+    'TypeScript 强类型前端 + MyBatis-Plus，单表 CRUD 零样板代码、类型安全度高，适合中大型后台与团队协作（默认推荐）。',
+  'demo-js-mp':
+    'JavaScript 轻量前端 + MyBatis-Plus，上手门槛低、迭代快，适合快速原型验证与轻量管理系统。',
+  'demo-ts-mb':
+    'TypeScript 前端 + 原生 MyBatis，SQL 显式可控，适合复杂多表查询与精细性能调优场景。',
+  'demo-js-mb':
+    'JavaScript 前端 + 原生 MyBatis，结构简洁直观、SQL 显式清晰，适合传统 Java Web 团队直接维护。',
+};
+
 const options = ref<ProfileOption[]>([]);
 const loading = ref(false);
 const error = ref('');
-const explanation = ref('');
+
+function staticSummary(option: ProfileOption): string {
+  return (
+    PROFILE_STATIC_DESCRIPTIONS[option.profile_id] ??
+    `Vue 3 (${option.frontend_language ?? 'TypeScript'}) + Spring Boot (${option.orm ?? 'MyBatis-Plus'}) 认证全栈技术底座。`
+  );
+}
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -68,21 +77,6 @@ async function load(): Promise<void> {
   }
 }
 
-async function onExplain(option: ProfileOption): Promise<void> {
-  error.value = '';
-  try {
-    const projects = await projectsApi.list();
-    if (projects.items.length === 0) {
-      ElMessage.warning('请先创建项目后再获取 AI 解释。');
-      return;
-    }
-    const result = await profilesApi.explain(projects.items[0].id, option.profile_id);
-    explanation.value = result.explanation;
-  } catch (cause) {
-    error.value = cause instanceof ApiError ? cause.message : '解释获取失败';
-  }
-}
-
 onMounted(load);
 </script>
 
@@ -94,7 +88,7 @@ onMounted(load);
   padding: 18px 22px;
 }
 .profiles {
-  max-width: 840px;
+  max-width: 920px;
   margin: 0 auto;
 }
 .err-box {
@@ -109,15 +103,15 @@ onMounted(load);
 .tag {
   margin-left: 8px;
 }
-.note {
-  font-size: 12px;
-  color: var(--af-muted);
+.static-desc {
+  font-size: 12.5px;
+  color: var(--af-fg);
+  line-height: 1.5;
+  margin-bottom: 4px;
 }
-.explain {
-  margin-top: 14px;
-  border-radius: 10px;
-  border: 1px solid var(--af-accent-border);
-  background: var(--af-surface);
-  padding: 14px;
+.note {
+  font-size: 11.5px;
+  color: var(--af-muted);
+  line-height: 1.45;
 }
 </style>
