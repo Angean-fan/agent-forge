@@ -802,6 +802,38 @@ async function onConfirmAllPending(): Promise<void> {
   }
 }
 
+function cancelReopenEditing(): void {
+  if (spec.value) {
+    const rawJson = JSON.stringify(spec.value.spec);
+    Object.assign(draft, JSON.parse(rawJson) as SoftwareSpecification);
+    loadedJson.value = rawJson;
+  }
+  specMessage.value = '';
+  reopenEditing.value = false;
+}
+
+async function onDiscardDraft(): Promise<void> {
+  if (!spec.value || spec.value.confirmed || saving.value) return;
+  saving.value = true;
+  specMessage.value = '';
+  try {
+    const remaining = await projectsApi.discardDraft(projectId.value);
+    if (remaining) {
+      applySpec(remaining);
+    } else {
+      spec.value = null;
+      centerView.value = 'chat';
+    }
+    await loadInterview();
+    ElMessage.success('已放弃未确认草稿，恢复至已确认版本');
+  } catch (error) {
+    if (await handleAuthError(error)) return;
+    specMessage.value = describeError(error).message;
+  } finally {
+    saving.value = false;
+  }
+}
+
 async function onSave(): Promise<void> {
   if (!spec.value) return;
   saving.value = true;
@@ -1609,6 +1641,24 @@ watch(() => props.id, loadAll, { immediate: true });
                 @click="reopenEditing = true; centerView = 'chat'; openInspectorTab('spec')"
               >
                 创建新版本草稿以修改
+              </el-button>
+              <el-button
+                v-if="spec.confirmed && reopenEditing"
+                size="small"
+                :disabled="saving"
+                data-testid="cancel-reopen-btn"
+                @click="cancelReopenEditing"
+              >
+                取消修改
+              </el-button>
+              <el-button
+                v-if="!spec.confirmed && project?.active_spec_id !== null"
+                size="small"
+                :disabled="saving"
+                data-testid="discard-draft-btn"
+                @click="onDiscardDraft"
+              >
+                放弃草稿
               </el-button>
               <el-button
                 v-if="!spec.confirmed"

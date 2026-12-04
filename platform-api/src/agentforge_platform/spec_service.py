@@ -66,6 +66,35 @@ def spec_version(db: Session, project_id: int, version: int) -> SpecVersion | No
     ).first()
 
 
+def is_empty_failed_placeholder(row: SpecVersion) -> bool:
+    """判断草稿是否为提取失败遗留的未编辑空白占位（避免遮蔽已确认的历史规格并导致版本冲突死锁）。"""
+    if row.confirmed_at is not None or row.draft_revision > 1:
+        return False
+    try:
+        spec = load_spec(row)
+    except (ValueError, TypeError):
+        return False
+    return (
+        spec.goal == "待人工编辑的需求草稿"
+        and not spec.entities
+        and not spec.actors
+        and not spec.business_rules
+        and not spec.permissions
+    )
+
+
+def discard_unconfirmed_draft(db: Session, project: Project) -> SpecVersion | None:
+    """放弃最新一条未确认草稿，返回剩余最新版本（通常为上一条已冻结规格或 None）。"""
+    latest = latest_spec(db, project.id)
+    if latest is None or latest.confirmed_at is not None:
+        raise AppException(
+            ErrorCode.SPEC_NOT_FOUND, "当前没有可放弃的未确认草稿。", status_code=404
+        )
+    db.delete(latest)
+    db.flush()
+    return latest_spec(db, project.id)
+
+
 def put_draft(
     db: Session, project: Project, expected_version: int, spec: SoftwareSpecification,
     *, expected_revision: int | None = None,
@@ -73,14 +102,34 @@ def put_draft(
     """创建或编辑草稿；版本不匹配返回 409；编辑已确认规格则新建版本。"""
     latest = latest_spec(db, project.id)
     current = latest.version if latest is not None else 0
+    reuse_zombie_placeholder = False
     if expected_version != current:
-        raise AppException(
-            ErrorCode.SPEC_CONFLICT,
-            f"规格版本冲突：期望 {expected_version}，当前 {current}。",
-            status_code=409,
-        )
+        # 若 latest 是 GET /spec 对前端隐藏的空白失败占位草稿，且前端基于 active_spec_id 提交保存，
+        # 则自动复用并覆写该占位草稿，避免陷入“期望 1，当前 2”的永久版本冲突死锁。
+        if (
+            latest is not None
+            and is_empty_failed_placeholder(latest)
+            and project.active_spec_id is not None
+        ):
+            active = db.get(SpecVersion, project.active_spec_id)
+            if (
+                active is not None
+                and active.project_id == project.id
+                and expected_version == active.version
+            ):
+                reuse_zombie_placeholder = True
+        if not reuse_zombie_placeholder:
+            raise AppException(
+                ErrorCode.SPEC_CONFLICT,
+                f"规格版本冲突：期望 {expected_version}，当前 {current}。",
+                status_code=409,
+            )
     current_revision = latest.draft_revision if latest is not None else 0
-    if expected_revision is not None and expected_revision != current_revision:
+    if (
+        not reuse_zombie_placeholder
+        and expected_revision is not None
+        and expected_revision != current_revision
+    ):
         raise AppException(
             ErrorCode.SPEC_CONFLICT, "草稿已被修改，请重新读取。", status_code=409
         )

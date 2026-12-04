@@ -42,6 +42,7 @@ vi.mock('@/api/client', async (importOriginal) => {
       extract: vi.fn(),
       saveSpec: vi.fn(),
       confirm: vi.fn(),
+      discardDraft: vi.fn(),
     },
     runsApi: {
       start: vi.fn(),
@@ -653,13 +654,19 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
       .map((b) => b.text().trim());
     expect(chatTabs).toEqual(flowchartTabs);
 
-    // 点击「创建新版本草稿以修改」后，重新展示可用对话框以继续补充需求
+    // 点击「创建新版本草稿以修改」后，重新展示可用对话框与「取消修改」按钮
     const reopenBtn = projectWrapper.findAll('button').find((b) => b.text().includes('创建新版本草稿以修改'));
     expect(reopenBtn).toBeDefined();
     await reopenBtn!.trigger('click');
     await nextTick();
     expect(projectWrapper.find('[data-testid="chat-composer-box"]').exists()).toBe(true);
     expect((projectWrapper.get('[data-testid="chat-composer-input"]').element as HTMLTextAreaElement).disabled).toBe(false);
+    expect(projectWrapper.find('[data-testid="cancel-reopen-btn"]').exists()).toBe(true);
+
+    // 点击「取消修改」可退回只读冻结态
+    await projectWrapper.get('[data-testid="cancel-reopen-btn"]').trigger('click');
+    await nextTick();
+    expect(projectWrapper.find('[data-testid="chat-composer-box"]').exists()).toBe(false);
 
     // 2) RunDetailView 右栏同样严格统一为 4 Tab（顶部边栏固定不随滚动消失），TodoList 在顶栏右侧
     const runWrapper = mount(RunDetailView, {

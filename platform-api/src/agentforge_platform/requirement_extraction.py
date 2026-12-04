@@ -34,6 +34,7 @@ from agentforge_platform.spec import Field as SpecField
 from agentforge_platform.spec_service import (
     canonical_json,
     content_hash,
+    is_empty_failed_placeholder,
     latest_spec,
     load_spec,
     put_draft,
@@ -374,13 +375,34 @@ def extract_requirement(
     """最多两次已计费的 JSON 请求；失败保留可编辑草稿。"""
     latest = latest_spec(db, project.id)
     current_version = latest.version if latest is not None else 0
+    reuse_zombie_placeholder = False
     if expected_version != current_version:
-        raise AppException(ErrorCode.SPEC_CONFLICT, "规格版本冲突。", status_code=409)
+        if (
+            latest is not None
+            and is_empty_failed_placeholder(latest)
+            and project.active_spec_id is not None
+        ):
+            active = db.get(SpecVersion, project.active_spec_id)
+            if (
+                active is not None
+                and active.project_id == project.id
+                and expected_version == active.version
+            ):
+                reuse_zombie_placeholder = True
+        if not reuse_zombie_placeholder:
+            raise AppException(ErrorCode.SPEC_CONFLICT, "规格版本冲突。", status_code=409)
     if latest is None:
         draft = put_draft(db, project, expected_version, _empty_spec())
     elif latest.confirmed_at is not None:
         # 基于已确认版本克隆创建新草稿，避免提取失败时用空白占位覆盖历史已确认规格
         draft = put_draft(db, project, expected_version, load_spec(latest))
+    elif reuse_zombie_placeholder and project.active_spec_id is not None:
+        active = db.get(SpecVersion, project.active_spec_id)
+        draft = (
+            put_draft(db, project, expected_version, load_spec(active))
+            if active is not None
+            else latest
+        )
     else:
         draft = latest
     db.commit()

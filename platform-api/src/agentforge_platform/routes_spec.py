@@ -27,6 +27,8 @@ from agentforge_platform.spec import (
 )
 from agentforge_platform.spec_service import (
     confirm_draft,
+    discard_unconfirmed_draft,
+    is_empty_failed_placeholder,
     latest_spec,
     load_spec,
     put_draft,
@@ -125,23 +127,6 @@ def _view(row: SpecVersion) -> SpecView:
     )
 
 
-def _is_empty_failed_placeholder(row: SpecVersion) -> bool:
-    """判断草稿是否为提取失败遗留的未编辑空白占位（避免遮蔽已确认的历史规格）。"""
-    if row.confirmed_at is not None or row.draft_revision > 1:
-        return False
-    try:
-        spec = load_spec(row)
-    except (ValueError, TypeError):
-        return False
-    return (
-        spec.goal == "待人工编辑的需求草稿"
-        and not spec.entities
-        and not spec.actors
-        and not spec.business_rules
-        and not spec.permissions
-    )
-
-
 @router.get("/{project_id}/spec", response_model=ApiResponse[SpecView])
 def get_spec(
     request: Request,
@@ -158,7 +143,7 @@ def get_spec(
     latest = latest_spec(db, project.id)
     if latest is None:
         raise AppException(ErrorCode.SPEC_NOT_FOUND, "尚未创建规格草稿。", status_code=404)
-    if _is_empty_failed_placeholder(latest) and project.active_spec_id is not None:
+    if is_empty_failed_placeholder(latest) and project.active_spec_id is not None:
         active = db.get(SpecVersion, project.active_spec_id)
         if active is not None and active.project_id == project.id:
             return ApiResponse(request_id=get_request_id(request), data=_view(active))
@@ -177,6 +162,21 @@ def put_spec(
         db, project, payload.version, payload.spec, expected_revision=payload.draft_revision
     )
     return ApiResponse(request_id=get_request_id(request), data=_view(row))
+
+
+@router.delete("/{project_id}/spec/draft", response_model=ApiResponse[SpecView | None])
+def delete_spec_draft(
+    request: Request,
+    project: Project = Depends(require_project_owner),
+    _csrf: None = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> ApiResponse[SpecView | None]:
+    """放弃未确认的新版本草稿，恢复至上一个已确认版本（若存在）。"""
+    remaining = discard_unconfirmed_draft(db, project)
+    return ApiResponse(
+        request_id=get_request_id(request),
+        data=_view(remaining) if remaining is not None else None,
+    )
 
 
 @router.post("/{project_id}/extract", response_model=ApiResponse[SpecView])

@@ -189,6 +189,9 @@ export const projectsApi = {
       body: { version, draft_revision: draftRevision },
     });
   },
+  discardDraft(projectId: number): Promise<SpecView | null> {
+    return apiRequest(`/projects/${projectId}/spec/draft`, { method: 'DELETE' });
+  },
   chat(
     projectId: number,
     message: string,

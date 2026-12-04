@@ -379,3 +379,66 @@ def test_cross_user_spec_access_is_denied(platform_app) -> None:
         headers={"X-CSRF-Token": bob.cookies.get("af_csrf")},
     )
     assert put.status_code == 403
+
+
+def test_zombie_empty_placeholder_auto_heals_and_draft_can_be_discarded(platform_app) -> None:
+    app, _ = platform_app
+    alice = _auth_client(app, ALICE_CREDS)
+    project_id = _create_project(alice)
+    assert _put_spec(alice, project_id, 0, _sample()).status_code == 200
+    confirmed = _confirm(alice, project_id, 1)
+    assert confirmed.status_code == 200
+
+    # 模拟冻结项目 v1 之上遗留了一条空白占位草稿 v2
+    empty_placeholder = {
+        "schema_version": "0.1",
+        "project_type": "crud_web",
+        "goal": "待人工编辑的需求草稿",
+        "actors": [],
+        "entities": [],
+        "relations": [],
+        "pages": [],
+        "permissions": [],
+        "business_rules": [],
+        "acceptance_cases": [],
+        "technical_profile": {
+            "profile_id": "demo-ts-mp",
+            "profile_version": "0.3",
+            "template_version": "demo-0.2",
+        },
+        "constraints": [],
+        "exclusions": [],
+    }
+    assert _put_spec(alice, project_id, 1, empty_placeholder).status_code == 200
+
+    # GET /spec 为避免遮蔽历史已确认规格返回 v1
+    got = alice.get(f"/api/projects/{project_id}/spec").json()["data"]
+    assert got["version"] == 1
+    assert got["confirmed"] is True
+
+    # 基于前端看到的 v1 再次保存为新草稿，应自动覆写占位 v2，绝不再报“规格版本冲突：期望 1，当前 2”
+    updated_sample = _sample()
+    updated_sample["goal"] = "升级后的任务看板"
+    saved = _put_spec(alice, project_id, 1, updated_sample)
+    assert saved.status_code == 200, saved.text
+    saved_data = saved.json()["data"]
+    assert saved_data["version"] == 2
+    assert saved_data["confirmed"] is False
+    assert saved_data["spec"]["goal"] == "升级后的任务看板"
+
+    # 放弃未确认草稿 v2，恢复至已冻结的 v1
+    discarded = alice.delete(
+        f"/api/projects/{project_id}/spec/draft",
+        headers={"X-CSRF-Token": alice.cookies.get("af_csrf")},
+    )
+    assert discarded.status_code == 200, discarded.text
+    restored = discarded.json()["data"]
+    assert restored["version"] == 1
+    assert restored["confirmed"] is True
+
+    # 再次尝试放弃（当前只有已冻结 v1）应返回 404
+    again = alice.delete(
+        f"/api/projects/{project_id}/spec/draft",
+        headers={"X-CSRF-Token": alice.cookies.get("af_csrf")},
+    )
+    assert again.status_code == 404
