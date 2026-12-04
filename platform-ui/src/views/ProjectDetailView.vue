@@ -20,6 +20,7 @@ import type {
 import ConfirmToggle from '@/components/ConfirmToggle.vue';
 import DesignedApisPanel from '@/components/DesignedApisPanel.vue';
 import FactoryFlowchart from '@/components/FactoryFlowchart.vue';
+import ProjectModelPicker from '@/components/ProjectModelPicker.vue';
 import RunEventsPanel from '@/components/RunEventsPanel.vue';
 import RunVerificationPanel from '@/components/RunVerificationPanel.vue';
 import SafeText from '@/components/SafeText.vue';
@@ -89,7 +90,9 @@ interface LocalChatTurn {
   role: 'user' | 'assistant';
   text: string;
   time: string;
+  author?: string;
   actionTab?: 'spec' | 'apis';
+  showExtractAction?: boolean;
 }
 
 const project = ref<ProjectDetail | null>(null);
@@ -101,6 +104,7 @@ const loadedJson = ref('');
 // 内嵌 R02/R05 对话反问状态
 const interview = ref<InterviewViewData | null>(null);
 const interviewDrafts = reactive<Record<string, DraftAnswer>>({});
+const interviewDraftTokens = reactive<Record<string, string>>({});
 const interviewBusy = ref(false);
 const interviewError = ref('');
 
@@ -190,10 +194,84 @@ const canGenerate = computed(
 );
 
 const composerPlaceholder = computed(() => {
-  if (interview.value?.waiting) {
-    return '继续补充需求细节、直接输入文本回答，或点击上方问答卡片推进澄清...（Enter 发送，Shift+Enter 换行）';
+  if (extracting.value) {
+    return 'AI 正在拆解你的需求，请稍候...';
   }
-  return '继续补充业务规则、边界条件或需求细节，发送后将自动同步至规格草稿...（Enter 发送，Shift+Enter 换行）';
+  if (!hasSpec.value) {
+    return '继续补充你想做的功能，或直接向 AI 提问...（Enter 发送，Shift+Enter 换行）';
+  }
+  if (interview.value?.waiting) {
+    return '对上方问题有疑问？可以直接在这里问 AI，或补充额外想法...（Enter 发送，Shift+Enter 换行）';
+  }
+  return '像聊天一样提问或补充需求（例如：增加按天计费、顾客无需登录）...（Enter 发送，Shift+Enter 换行）';
+});
+
+const ROLE_LABELS: Record<string, string> = {
+  ADMIN: '管理员',
+  MEMBER: '普通用户',
+  USER: '普通用户',
+  CUSTOMER: '顾客',
+  SHOP_OWNER: '店主',
+  OWNER: '负责人',
+  STAFF: '工作人员',
+  PRESIDENT: '社团负责人',
+  STUDENT: '学生',
+};
+
+const FIELD_KEY_LABELS: Record<string, string> = {
+  actors: '使用角色与身份',
+  entities: '核心管理对象',
+  permissions: '不同角色的操作权限',
+  business_rules: '关键业务规则',
+  acceptance_cases: '核心使用场景',
+};
+
+const INTERVIEW_STATUS_LABELS: Record<string, string> = {
+  NEW: '待开始',
+  CLARIFYING: '澄清中',
+  READY_TO_CONFIRM: '已收敛',
+  NEEDS_INPUT: '待补充',
+};
+
+function friendlyRoleLabel(role: string): string {
+  const key = role.trim().toUpperCase();
+  return ROLE_LABELS[key] ?? role;
+}
+
+function friendlyMissingField(item: string): string {
+  return FIELD_KEY_LABELS[item.trim()] ?? item;
+}
+
+const interviewStatusLabel = computed(() => {
+  const status = interview.value?.status ?? 'NEW';
+  return INTERVIEW_STATUS_LABELS[status] ?? status;
+});
+
+const stageStatusBadge = computed<{ label: string; type: 'success' | 'warning' | 'info' }>(() => {
+  if (spec.value?.confirmed) {
+    return { label: '已冻结规格', type: 'success' };
+  }
+  if (spec.value && project.value?.active_spec_id !== null) {
+    return { label: '新草稿编辑中', type: 'warning' };
+  }
+  if (!spec.value && project.value?.active_spec_id !== null) {
+    return { label: '已冻结规格', type: 'success' };
+  }
+  return { label: '需求草稿', type: 'info' };
+});
+
+const nonPendingIssues = computed(() => {
+  const issues = spec.value?.issues ?? [];
+  if (!spec.value?.pending.length) return issues;
+  return issues.filter((item) => !item.startsWith('存在未确认的 pending 项'));
+});
+
+const showSpecSuggestedQuestions = computed(() => {
+  const qs = spec.value?.questions ?? [];
+  if (!qs.length) return false;
+  // 若内嵌澄清卡片已经在提问，不再重复罗列静态问题列表
+  if (interview.value?.waiting && interview.value.questions.length > 0) return false;
+  return true;
 });
 
 watch(
@@ -208,8 +286,20 @@ function nowClock(): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
 }
 
-function appendChatTurn(role: 'user' | 'assistant', text: string, actionTab?: 'spec' | 'apis'): void {
-  chatTurns.value.push({ id: nextTurnId++, role, text, time: nowClock(), actionTab });
+function appendChatTurn(
+  role: 'user' | 'assistant',
+  text: string,
+  options?: { author?: string; actionTab?: 'spec' | 'apis'; showExtractAction?: boolean },
+): void {
+  chatTurns.value.push({
+    id: nextTurnId++,
+    role,
+    text,
+    time: nowClock(),
+    author: options?.author,
+    actionTab: options?.actionTab,
+    showExtractAction: options?.showExtractAction,
+  });
   void nextTick(() => {
     if (chatScrollRef.value) {
       chatScrollRef.value.scrollTop = chatScrollRef.value.scrollHeight;
@@ -365,9 +455,18 @@ function applySpec(view: SpecView): void {
 }
 
 function ensureInterviewDrafts(data: InterviewViewData): void {
+  const activeIds = new Set(data.questions.map((q) => q.question_id));
+  for (const key of Object.keys(interviewDrafts)) {
+    if (!activeIds.has(key)) {
+      delete interviewDrafts[key];
+      delete interviewDraftTokens[key];
+    }
+  }
   for (const question of data.questions) {
-    if (!interviewDrafts[question.question_id]) {
+    const token = `${data.round}:${question.version}:${question.prompt}`;
+    if (!interviewDrafts[question.question_id] || interviewDraftTokens[question.question_id] !== token) {
       interviewDrafts[question.question_id] = { selected: [], custom: '', unsure: false };
+      interviewDraftTokens[question.question_id] = token;
     }
   }
 }
@@ -447,7 +546,8 @@ async function loadInterview(): Promise<void> {
 }
 
 async function loadAll(): Promise<void> {
-  loading.value = !project.value;
+  const isInitialEmpty = project.value === null;
+  loading.value = isInitialEmpty;
   specMessage.value = '';
   interviewError.value = '';
   chatTurns.value = [];
@@ -457,22 +557,32 @@ async function loadAll(): Promise<void> {
   if (Number.isFinite(explicitRun) && explicitRun > 0) {
     startLiveRunPolling(explicitRun);
   }
-  await Promise.all([loadProject(), loadSpec(), loadRuns(), loadInterview()]);
+  const secondaryTasks = Promise.all([loadRuns(), loadInterview()]);
+  await Promise.all([loadProject(), loadSpec()]);
   loading.value = false;
+  await secondaryTasks;
+
+  // 新建项目刚跳转过来且尚未提取草稿时，自动开始 AI 需求拆解（无需额外确认弹窗）
+  if (route.query.autoExtract === '1' && !spec.value && project.value && !extracting.value) {
+    const nextQuery = { ...route.query };
+    delete nextQuery.autoExtract;
+    void router.replace({ query: nextQuery });
+    void runExtract(false);
+  }
 }
 
-async function onExtract(): Promise<void> {
-  if (!project.value) return;
-  try {
-    await ElMessageBox.confirm(
-      hasSpec.value
-        ? '将再次调用需求模型重新生成草稿，可能产生新的调用费用。是否继续？'
-        : '将调用需求模型生成结构化草稿，可能产生调用费用。是否继续？',
-      '生成需求草稿',
-      { confirmButtonText: '继续', cancelButtonText: '取消', type: 'warning' },
-    );
-  } catch {
-    return;
+async function runExtract(requireOverwriteConfirm: boolean): Promise<void> {
+  if (!project.value || extracting.value) return;
+  if (requireOverwriteConfirm && hasSpec.value) {
+    try {
+      await ElMessageBox.confirm(
+        '重新拆解会根据最新需求覆盖当前草稿内容，是否继续？',
+        '重新整理需求草稿',
+        { confirmButtonText: '继续', cancelButtonText: '取消', type: 'warning' },
+      );
+    } catch {
+      return;
+    }
   }
 
   extracting.value = true;
@@ -482,7 +592,7 @@ async function onExtract(): Promise<void> {
     applySpec(await projectsApi.extract(projectId.value, version));
     specLoaded.value = true;
     await loadInterview();
-    ElMessage.success('已生成需求草稿');
+    ElMessage.success('已整理出需求草稿');
   } catch (error) {
     if (await handleAuthError(error)) return;
     specMessage.value = describeError(error).message;
@@ -494,6 +604,10 @@ async function onExtract(): Promise<void> {
   }
 }
 
+async function onExtract(): Promise<void> {
+  await runExtract(hasSpec.value);
+}
+
 async function onStartInterview(): Promise<void> {
   if (typeof interviewApi?.submit !== 'function') return;
   interviewBusy.value = true;
@@ -502,6 +616,7 @@ async function onStartInterview(): Promise<void> {
     const data = await interviewApi.submit(projectId.value, []);
     interview.value = data;
     ensureInterviewDrafts(data);
+    await loadSpec();
     ElMessage.success('已生成澄清反问问题');
   } catch (error) {
     interviewError.value = describeError(error).message;
@@ -534,6 +649,17 @@ function buildInterviewAnswers(): InterviewAnswer[] {
 
 async function onSubmitInterview(): Promise<void> {
   if (typeof interviewApi?.submit !== 'function') return;
+  const roundSnapshot = interview.value?.round ?? 1;
+  const summaryLines = (interview.value?.questions ?? []).map((q, idx) => {
+    const d = interviewDrafts[q.question_id];
+    const ans = d?.unsure
+      ? '不确定'
+      : [
+          ...(d?.selected ?? []),
+          ...(d?.custom?.trim() ? [d.custom.trim()] : []),
+        ].join('、') || '（未填写）';
+    return `Q${idx + 1} ${q.prompt}\n→ ${ans}`;
+  });
   interviewBusy.value = true;
   interviewError.value = '';
   try {
@@ -541,11 +667,45 @@ async function onSubmitInterview(): Promise<void> {
     interview.value = data;
     ensureInterviewDrafts(data);
     await loadSpec();
-    ElMessage.success('已提交本轮回答并同步规格草稿');
+    if (data.issues.length > 0) {
+      ElMessage.warning('部分问题缺少回答，请按上方提示补充后再提交');
+    } else {
+      if (summaryLines.length > 0) {
+        appendChatTurn('user', summaryLines.join('\n\n'), {
+          author: `第 ${roundSnapshot} 轮澄清回答`,
+        });
+      }
+      if (data.status === 'READY_TO_CONFIRM') {
+        appendChatTurn('assistant', '太好了，关键细节都已澄清完毕！你可以核对上方方案并确认规格。', {
+          actionTab: 'spec',
+        });
+      }
+      ElMessage.success('已提交本轮回答并同步规格草稿');
+    }
   } catch (error) {
     interviewError.value = describeError(error).message;
   } finally {
     interviewBusy.value = false;
+  }
+}
+
+async function onConfirmAllPending(): Promise<void> {
+  if (!spec.value || readOnly.value) return;
+  for (const entity of draft.entities) {
+    if (entity.source === 'pending') entity.source = 'user_confirmed';
+  }
+  for (const perm of draft.permissions) {
+    if (perm.source === 'pending') perm.source = 'user_confirmed';
+  }
+  for (const rule of draft.business_rules) {
+    if (rule.source === 'pending') rule.source = 'user_confirmed';
+  }
+  for (const ac of draft.acceptance_cases) {
+    if (ac.source === 'pending') ac.source = 'user_confirmed';
+  }
+  await onSave();
+  if (!specMessage.value && spec.value?.pending.length === 0) {
+    ElMessage.success('已全部确认，现在可以点击「确认规格」锁定方案');
   }
 }
 
@@ -577,32 +737,36 @@ async function onSendComposerMessage(): Promise<void> {
   if (readOnly.value) return;
 
   composerInput.value = '';
-  appendChatTurn('user', text);
+  const recentHistory = chatTurns.value.slice(-10).map((t) => ({ role: t.role, text: t.text }));
+  appendChatTurn('user', text, { author: '我' });
 
-  // 场景 1：存在等待作答的文本题或支持补充说明的反问题目，直接填入并提交本轮回答
-  if (interview.value?.waiting && interview.value.questions.length > 0) {
-    const targetQ =
-      interview.value.questions.find(
-        (q) => q.type === 'text' && !interviewDrafts[q.question_id]?.custom.trim(),
-      ) ??
-      interview.value.questions.find(
-        (q) => q.allow_custom && !interviewDrafts[q.question_id]?.custom.trim(),
-      );
-    if (targetQ) {
-      interviewDrafts[targetQ.question_id].custom = text;
-      interviewDrafts[targetQ.question_id].unsure = false;
-      composerBusy.value = true;
-      try {
-        await onSubmitInterview();
-        appendChatTurn('assistant', '已将你的补充回答提交到本轮需求澄清，并同步更新规格草稿。', 'spec');
-      } finally {
-        composerBusy.value = false;
+  // 优先走真实 AI 对话接口（提问直接通俗解答，补充需求自动同步原文与草稿，不劫持反问卡片）
+  if (typeof projectsApi.chat === 'function') {
+    composerBusy.value = true;
+    specMessage.value = '';
+    try {
+      const res = await projectsApi.chat(projectId.value, text, recentHistory);
+      if (project.value && res.requirement) {
+        project.value = { ...project.value, requirement: res.requirement };
       }
-      return;
+      if (res.spec) {
+        applySpec(res.spec);
+      }
+      appendChatTurn('assistant', res.reply, {
+        actionTab: res.updated && res.spec ? 'spec' : undefined,
+        showExtractAction: !hasSpec.value && res.suggested_next_action === 'extract_draft',
+      });
+    } catch (error) {
+      if (await handleAuthError(error)) return;
+      const msg = describeError(error).message;
+      appendChatTurn('assistant', `暂时没能联系上需求助手：${msg}`);
+    } finally {
+      composerBusy.value = false;
     }
+    return;
   }
 
-  // 场景 2：已有可编辑草稿，将对话补充记录为明确业务规则并持久化保存
+  // 兼容旧单测 mock（未提供 projectsApi.chat 时）：将补充直接记录为业务规则并保存
   if (spec.value && !readOnly.value) {
     const nextRuleId = `BR${String(draft.business_rules.length + 1).padStart(2, '0')}`;
     draft.business_rules.push({
@@ -617,20 +781,13 @@ async function onSendComposerMessage(): Promise<void> {
         appendChatTurn(
           'assistant',
           `已记录补充规则 ${nextRuleId} 并保存至规格草稿，可随时在右侧面板核对规格与设计接口。`,
-          'spec',
+          { actionTab: 'spec' },
         );
       }
     } finally {
       composerBusy.value = false;
     }
-    return;
   }
-
-  // 场景 3：尚未生成草稿
-  appendChatTurn(
-    'assistant',
-    '已记下你的补充说明。点击下方「生成需求草稿」即可开始 AI 结构化拆解与多轮反问。',
-  );
 }
 
 function onComposerKeydown(event: KeyboardEvent): void {
@@ -795,11 +952,11 @@ watch(() => props.id, loadAll, { immediate: true });
           <h1 class="stage-title">{{ project?.name ?? '项目详情' }}</h1>
           <el-tag
             v-if="project"
-            :type="project.active_spec_id === null ? 'info' : 'success'"
+            :type="stageStatusBadge.type"
             size="small"
             disable-transitions
           >
-            {{ project.active_spec_id === null ? '需求草稿' : '已冻结规格' }}
+            {{ stageStatusBadge.label }}
           </el-tag>
         </div>
       </div>
@@ -854,19 +1011,11 @@ watch(() => props.id, loadAll, { immediate: true });
             <div class="assistant-avatar" aria-hidden="true">AF</div>
             <div class="assistant-col">
               <div class="assistant-head">
-                <span class="assistant-name">AgentForge 需求分析助手</span>
-                <span v-if="spec" class="meta-chip af-mono">
-                  v{{ spec.version }} · r{{ spec.draft_revision }}
+                <span class="assistant-name">AgentForge 需求顾问</span>
+                <span v-if="spec?.confirmed" class="meta-chip af-mono">
+                  v{{ spec.version }}
                 </span>
                 <div v-if="!readOnly" class="assistant-actions">
-                  <el-button
-                    v-if="hasSpec && !spec?.confirmed"
-                    size="small"
-                    data-testid="open-interview"
-                    @click="router.push({ name: 'project-interview', params: { id: String(projectId) } })"
-                  >
-                    独立访谈页
-                  </el-button>
                   <el-button
                     size="small"
                     type="primary"
@@ -874,31 +1023,34 @@ watch(() => props.id, loadAll, { immediate: true });
                     data-testid="extract-spec-btn"
                     @click="onExtract"
                   >
-                    {{ hasSpec ? '重新生成草稿' : '生成需求草稿' }}
+                    {{ hasSpec ? '重新梳理方案' : '开始梳理需求' }}
                   </el-button>
                 </div>
               </div>
 
               <div class="bubble-assistant">
-                <div v-if="specLoaded && !hasSpec" class="assistant-empty">
-                  点击右上角「生成需求草稿」开始拆解需求。
+                <div v-if="extracting && !hasSpec" class="assistant-thinking" data-testid="extracting-indicator">
+                  <span class="af-pulse-dot thinking-dot" />
+                  <span>正在理解你的想法，为你梳理功能模块、使用角色和关键规则，请稍候...</span>
+                </div>
+                <div v-else-if="specLoaded && !hasSpec" class="assistant-empty">
+                  点击右上角「开始梳理需求」，或在下方直接向我提问、补充想法。
                 </div>
 
                 <template v-if="spec">
                   <div class="draft-meta">
                     <el-tag size="small" :type="spec.confirmed ? 'success' : 'warning'" disable-transitions>
-                      {{ spec.confirmed ? '已确认并冻结' : '未确认' }}
+                      {{ spec.confirmed ? '已确认并冻结' : '方案待确认' }}
                     </el-tag>
-                    <span class="af-mono draft-hash">hash {{ spec.hash.slice(0, 12) }}</span>
-                    <span v-if="spec.confirmed_at" class="af-mono draft-hash">
-                      · 确认于 {{ formatDateTime(spec.confirmed_at) }}
+                    <span v-if="spec.confirmed && spec.confirmed_at" class="af-mono draft-hash">
+                      确认于 {{ formatDateTime(spec.confirmed_at) }}
                     </span>
                     <button
                       type="button"
                       class="inline-link"
                       @click="openInspectorTab('spec')"
                     >
-                      在右侧核对规格
+                      查看详细规格
                     </button>
                     <button
                       type="button"
@@ -909,13 +1061,19 @@ watch(() => props.id, loadAll, { immediate: true });
                     </button>
                   </div>
 
+                  <SafeText
+                    v-if="spec.summary || draft.goal"
+                    :text="spec.summary || draft.goal"
+                    class="summary-text"
+                  />
+
                   <div class="kpi-row">
                     <div class="kpi-box">
-                      <span class="kpi-k">业务实体</span>
+                      <span class="kpi-k">功能模块</span>
                       <span class="kpi-v af-mono">{{ draft.entities.length }} 个</span>
                     </div>
                     <div class="kpi-box">
-                      <span class="kpi-k">业务规则</span>
+                      <span class="kpi-k">核心规则</span>
                       <span class="kpi-v af-mono">{{ draft.business_rules.length }} 条</span>
                     </div>
                     <div class="kpi-box">
@@ -926,51 +1084,91 @@ watch(() => props.id, loadAll, { immediate: true });
                     </div>
                   </div>
 
-                  <SafeText v-if="spec.summary" :text="`模型摘要：${spec.summary}`" class="summary-text" />
+                  <!-- Friendly Human-Readable Breakdown (Replaces Raw entity:XXX / BR01 Tag Walls) -->
+                  <div class="friendly-digest">
+                    <div v-if="draft.actors.length" class="digest-row">
+                      <span class="digest-label">使用角色</span>
+                      <div class="digest-chips">
+                        <span v-for="actor in draft.actors" :key="actor" class="digest-chip">
+                          {{ friendlyRoleLabel(actor) }}
+                        </span>
+                      </div>
+                    </div>
+                    <div v-if="draft.entities.length" class="digest-row">
+                      <span class="digest-label">管理内容</span>
+                      <div class="digest-chips">
+                        <span v-for="ent in draft.entities" :key="ent.name" class="digest-chip">
+                          {{ ent.name }}（{{ ent.fields.length }} 项字段）
+                        </span>
+                      </div>
+                    </div>
+                    <div v-if="draft.business_rules.length" class="digest-rules">
+                      <span class="digest-label">已整理的关键规则</span>
+                      <ul class="digest-list">
+                        <li v-for="rule in draft.business_rules" :key="rule.id">
+                          {{ rule.text }}
+                        </li>
+                      </ul>
+                    </div>
+                  </div>
+
+                  <!-- Consolidated Beginner-Friendly Pending Confirmation Banner -->
+                  <div
+                    v-if="spec.pending.length && !readOnly"
+                    class="pending-confirm-card"
+                    data-testid="pending-confirm-card"
+                  >
+                    <div class="pending-confirm-text">
+                      <strong>还有 {{ spec.pending.length }} 项 AI 推断待确认</strong>
+                      <p>如果上面的角色、模块和规则符合你的想法，可以直接一键确认；想微调细节也可以在下方继续和我说，或点「查看详细规格」手动修改。</p>
+                    </div>
+                    <el-button
+                      type="primary"
+                      size="small"
+                      :loading="saving"
+                      data-testid="confirm-all-pending-btn"
+                      @click="onConfirmAllPending"
+                    >
+                      一键确认全部推断
+                    </el-button>
+                  </div>
 
                   <el-alert
-                    v-if="spec.pending.length"
+                    v-if="nonPendingIssues.length"
                     type="warning"
                     :closable="false"
                     show-icon
                     class="block-gap-sm"
                   >
-                    <template #title>以下为模型推断，仍未确认（确认前需逐项处理）</template>
-                    <div class="tag-row">
-                      <el-tag v-for="item in spec.pending" :key="item" type="warning" size="small" disable-transitions>
-                        {{ item }}
-                      </el-tag>
-                    </div>
-                  </el-alert>
-
-                  <el-alert v-if="spec.issues.length" type="info" :closable="false" show-icon class="block-gap-sm">
-                    <template #title>确认前需解决的校验项</template>
+                    <template #title>还有以下信息需要先补充完整</template>
                     <ul class="bullet-list">
-                      <li v-for="(item, index) in spec.issues" :key="`issue-${index}`">{{ item }}</li>
+                      <li v-for="(item, index) in nonPendingIssues" :key="`issue-${index}`">{{ item }}</li>
                     </ul>
                   </el-alert>
 
                   <el-alert
                     v-if="spec.missing_fields.length"
-                    type="warning"
+                    type="info"
                     :closable="false"
                     show-icon
                     class="block-gap-sm"
                   >
-                    <template #title>模型认为仍需补充的信息</template>
+                    <template #title>建议再明确这些细节</template>
                     <ul class="bullet-list">
-                      <li v-for="(item, index) in spec.missing_fields" :key="`missing-${index}`">{{ item }}</li>
+                      <li v-for="(item, index) in spec.missing_fields" :key="`missing-${index}`">
+                        {{ friendlyMissingField(item) }}
+                      </li>
                     </ul>
                   </el-alert>
 
                   <el-alert
-                    v-if="spec.questions.length"
-                    type="warning"
+                    v-if="showSpecSuggestedQuestions"
+                    type="info"
                     :closable="false"
                     show-icon
                     class="block-gap-sm"
                   >
-                    <template #title>模型建议确认的问题</template>
+                    <template #title>你可以直接回答或在下方继续告诉我</template>
                     <ul class="bullet-list">
                       <li v-for="(item, index) in spec.questions" :key="`question-${index}`">{{ item }}</li>
                     </ul>
@@ -987,14 +1185,16 @@ watch(() => props.id, loadAll, { immediate: true });
                 <div class="interview-head">
                   <div class="interview-head-left">
                     <span class="interview-dot" />
-                    <span class="interview-title">第 {{ interview.round }} 轮需求澄清</span>
+                    <span class="interview-title">
+                      {{ interview.round > 0 ? `第 ${interview.round} 轮细节确认` : '智能问答补全细节' }}
+                    </span>
                   </div>
                   <el-tag
                     size="small"
                     :type="interview.status === 'READY_TO_CONFIRM' ? 'success' : interview.status === 'NEEDS_INPUT' ? 'warning' : 'info'"
                     disable-transitions
                   >
-                    {{ interview.status }}
+                    {{ interviewStatusLabel }}
                   </el-tag>
                 </div>
 
@@ -1007,14 +1207,27 @@ watch(() => props.id, loadAll, { immediate: true });
                     show-icon
                   />
 
+                  <el-alert
+                    v-if="interview.issues.length"
+                    type="warning"
+                    :closable="false"
+                    show-icon
+                    data-testid="inline-interview-issues"
+                  >
+                    <template #title>有题目尚未作答或需要重新填写</template>
+                    <ul class="bullet-list">
+                      <li v-for="(issue, idx) in interview.issues" :key="`iv-issue-${idx}`">{{ issue }}</li>
+                    </ul>
+                  </el-alert>
+
                   <div v-if="interview.status === 'NEW'" class="interview-start-bar">
-                    <span>点击开始，由 AI 反问补全关键细节。</span>
+                    <span>不确定怎么补充需求？让 AI 出 2–3 道选择题帮你快速敲定细节。</span>
                     <el-button type="primary" size="small" :loading="interviewBusy" @click="onStartInterview">
-                      开始澄清
+                      开始问答澄清
                     </el-button>
                   </div>
 
-                  <div v-for="(q, idx) in interview.questions" :key="q.question_id" class="q-card">
+                  <div v-for="(q, idx) in interview.questions" :key="`${interview.round}-${q.question_id}-${q.version}`" class="q-card">
                     <div class="q-prompt-row">
                       <span class="q-index af-mono">Q{{ idx + 1 }}</span>
                       <SafeText :text="q.prompt" class="q-prompt" />
@@ -1024,7 +1237,7 @@ watch(() => props.id, loadAll, { immediate: true });
                         <label v-for="opt in q.options" :key="opt" class="q-opt">
                           <input
                             type="radio"
-                            :name="`inline-${q.question_id}`"
+                            :name="`inline-${interview.round}-${q.question_id}`"
                             :value="opt"
                             :checked="interviewDrafts[q.question_id]?.selected[0] === opt"
                             @change="chooseSingleAnswer(q.question_id, opt)"
@@ -1073,7 +1286,7 @@ watch(() => props.id, loadAll, { immediate: true });
                     :closable="false"
                     show-icon
                   >
-                    <template #title>澄清完成，可以确认并生成代码。</template>
+                    <template #title>问答澄清已完成，核对上方方案后即可确认规格。</template>
                   </el-alert>
                 </div>
               </div>
@@ -1081,14 +1294,14 @@ watch(() => props.id, loadAll, { immediate: true });
               <!-- Ready-to-Freeze Banner -->
               <div v-if="canConfirm" class="ready-freeze-card" data-testid="ready-freeze-card">
                 <div class="ready-head">
-                  <span class="ready-title">需求已就绪，可确认冻结</span>
+                  <span class="ready-title">方案已准备就绪，可以确认并锁定</span>
                   <button
                     type="button"
                     class="ready-btn-primary"
                     :disabled="confirming"
                     @click="onConfirm"
                   >
-                    {{ confirming ? '冻结中...' : '确认冻结' }}
+                    {{ confirming ? '锁定中...' : '确认规格' }}
                   </button>
                 </div>
               </div>
@@ -1100,7 +1313,7 @@ watch(() => props.id, loadAll, { immediate: true });
             <div v-if="turn.role === 'user'" class="user-row">
               <div class="bubble-user">
                 <div class="bubble-meta">
-                  <span class="bubble-author">需求补充</span>
+                  <span class="bubble-author">{{ turn.author ?? '我' }}</span>
                   <span class="af-mono">{{ turn.time }}</span>
                 </div>
                 <SafeText :text="turn.text" />
@@ -1111,18 +1324,39 @@ watch(() => props.id, loadAll, { immediate: true });
               <div class="assistant-col">
                 <div class="bubble-assistant compact-reply">
                   <SafeText :text="turn.text" />
-                  <button
-                    v-if="turn.actionTab"
-                    type="button"
-                    class="inline-link"
-                    @click="openInspectorTab(turn.actionTab)"
-                  >
-                    打开右侧面板核对 →
-                  </button>
+                  <div v-if="turn.actionTab || turn.showExtractAction" class="reply-actions">
+                    <button
+                      v-if="turn.actionTab"
+                      type="button"
+                      class="inline-link"
+                      @click="openInspectorTab(turn.actionTab)"
+                    >
+                      查看更新后的规格 →
+                    </button>
+                    <el-button
+                      v-if="turn.showExtractAction && !hasSpec"
+                      type="primary"
+                      size="small"
+                      :loading="extracting"
+                      @click="onExtract"
+                    >
+                      立即梳理需求方案
+                    </el-button>
+                  </div>
                 </div>
               </div>
             </div>
           </template>
+
+          <div v-if="composerBusy" class="assistant-row" data-testid="chat-thinking-bubble">
+            <div class="assistant-avatar" aria-hidden="true">AF</div>
+            <div class="assistant-col">
+              <div class="bubble-assistant assistant-thinking">
+                <span class="af-pulse-dot thinking-dot" />
+                <span>需求顾问正在思考回复...</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- ================= CENTER MODE B: LIVE & STANDARD ASSEMBLY FLOWCHART ================= -->
@@ -1151,28 +1385,29 @@ watch(() => props.id, loadAll, { immediate: true });
             rows="2"
             class="composer-textarea"
             :placeholder="composerPlaceholder"
-            :disabled="composerBusy"
+            :disabled="composerBusy || extracting"
             data-testid="chat-composer-input"
             @keydown="onComposerKeydown"
           />
           <div class="composer-bar">
             <div class="composer-bar-left">
+              <ProjectModelPicker :project-id="projectId" />
               <button
                 v-if="!hasSpec"
                 type="button"
                 class="chip-btn"
                 :disabled="extracting"
-                title="生成需求草稿"
+                title="开始梳理需求"
                 @click="onExtract"
               >
-                生成草稿
+                开始梳理
               </button>
             </div>
             <button
               type="button"
               class="send-icon-btn"
-              :disabled="!composerInput.trim() || composerBusy"
-              :title="composerBusy ? '同步中...' : '发送 (Enter)'"
+              :disabled="!composerInput.trim() || composerBusy || extracting"
+              :title="composerBusy ? '思考中...' : '发送 (Enter)'"
               aria-label="发送补充"
               data-testid="chat-composer-send"
               @click="onSendComposerMessage"
@@ -1187,13 +1422,16 @@ watch(() => props.id, loadAll, { immediate: true });
 
         <!-- Run Mode & Freeze / Generate Action Controls -->
         <div v-if="spec" class="dock-controls">
-          <div class="run-mode-box" data-testid="run-mode-selector">
+          <div v-if="spec.confirmed" class="run-mode-box" data-testid="run-mode-selector">
             <div class="run-mode-header">
               <span class="run-mode-label">运行模式</span>
-              <el-radio-group v-model="runMode" size="small">
-                <el-radio-button value="standard" data-testid="mode-standard">标准装配模式</el-radio-button>
-                <el-radio-button value="factory" data-testid="mode-factory">异步工厂模式</el-radio-button>
-              </el-radio-group>
+              <div class="run-mode-actions">
+                <ProjectModelPicker v-if="centerView !== 'chat' || readOnly" :project-id="projectId" />
+                <el-radio-group v-model="runMode" size="small">
+                  <el-radio-button value="standard" data-testid="mode-standard">标准装配模式</el-radio-button>
+                  <el-radio-button value="factory" data-testid="mode-factory">异步工厂模式</el-radio-button>
+                </el-radio-group>
+              </div>
             </div>
             <p class="run-mode-hint" data-testid="run-mode-hint">
               <template v-if="runMode === 'factory'">
@@ -1209,15 +1447,18 @@ watch(() => props.id, loadAll, { immediate: true });
             <div class="action-hint">
               <template v-if="spec.confirmed">
                 <template v-if="!reopenEditing">
-                  规格已确认并冻结（hash {{ spec.hash.slice(0, 12) }}）。确认后不可原地修改，如需调整请创建新版本草稿。
+                  方案已确认锁定（v{{ spec.version }}）。如需调整请创建新版本草稿，或直接开始生成。
                 </template>
-                <template v-else>正在基于已确认版本编辑，保存后会产生新的未确认草稿版本。</template>
+                <template v-else>正在基于已确认版本编辑，保存后会产生新的草稿版本。</template>
               </template>
-              <template v-else-if="isDirty">有未保存的修改，请先保存后再确认。</template>
-              <template v-else-if="spec.pending.length || spec.issues.length">
-                仍有待确认项或校验未通过，处理并保存后才可确认。
+              <template v-else-if="isDirty">有未保存的修改，请先点「保存修改」再确认。</template>
+              <template v-else-if="spec.pending.length">
+                还有 {{ spec.pending.length }} 项待确认，可点击上方「一键确认全部推断」快速确认。
               </template>
-              <template v-else>内容已就绪，可以确认并生成代码。</template>
+              <template v-else-if="spec.issues.length">
+                仍有校验项未通过，请补充完整并保存后再确认。
+              </template>
+              <template v-else>方案已准备就绪，点击「确认规格」后即可开始生成。</template>
             </div>
             <div class="action-buttons">
               <el-button
@@ -1271,7 +1512,7 @@ watch(() => props.id, loadAll, { immediate: true });
     </div>
 
     <!-- ================= RIGHT SIDEBAR INSPECTOR (Fixed Top Tab Bar + Scrollable Body) ================= -->
-    <Teleport to="#workbench-inspector-host" :disabled="!inspectorHostReady">
+    <Teleport to="#workbench-inspector-host" :disabled="!inspectorHostReady" defer>
       <div class="inspector-root" data-testid="project-inspector">
         <div class="inspector-header" data-testid="inspector-header">
           <div class="inspector-tabs" data-testid="inspector-tabs">
@@ -1776,6 +2017,114 @@ watch(() => props.id, loadAll, { immediate: true });
   padding: 4px 2px;
 }
 
+.assistant-thinking {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--af-fg-secondary);
+  padding: 6px 4px;
+}
+
+.thinking-dot {
+  background: var(--af-accent);
+  color: var(--af-accent);
+  flex-shrink: 0;
+}
+
+.friendly-digest {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--af-surface-2);
+  border: 1px solid var(--af-border);
+}
+
+.digest-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.digest-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--af-muted);
+  flex-shrink: 0;
+}
+
+.digest-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.digest-chip {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--af-surface);
+  border: 1px solid var(--af-border-strong);
+  color: var(--af-fg);
+}
+
+.digest-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.digest-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--af-fg-secondary);
+}
+
+.pending-confirm-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--af-warn-soft);
+  border: 1px solid var(--af-warn-border);
+}
+
+.pending-confirm-text {
+  flex: 1;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pending-confirm-text strong {
+  font-size: 12.5px;
+  color: var(--af-fg);
+}
+
+.pending-confirm-text p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--af-fg-secondary);
+}
+
+.reply-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 .draft-meta {
   display: flex;
   align-items: center;
@@ -2146,6 +2495,13 @@ watch(() => props.id, loadAll, { immediate: true });
   border-radius: 8px;
   background: var(--af-surface-2);
   border: 1px solid var(--af-border);
+}
+
+.run-mode-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .run-mode-header {

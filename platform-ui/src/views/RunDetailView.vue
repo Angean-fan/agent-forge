@@ -452,7 +452,7 @@ watch(() => props.id, restart);
       </div>
 
     <!-- ================= RIGHT SIDEBAR INSPECTOR (Fixed Top Tab Bar + Scrollable Body) ================= -->
-    <Teleport v-if="run" to="#workbench-inspector-host" :disabled="!inspectorHostReady">
+    <Teleport v-if="run" to="#workbench-inspector-host" :disabled="!inspectorHostReady" defer>
       <div class="inspector-root" data-testid="run-inspector">
         <div class="inspector-header" data-testid="inspector-header">
           <div class="inspector-tabs" data-testid="inspector-tabs">

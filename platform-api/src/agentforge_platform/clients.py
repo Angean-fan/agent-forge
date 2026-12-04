@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 import urllib.error
 import urllib.request
@@ -14,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from agentforge_platform.limits import model_timeout_seconds
+from agentforge_platform.model_secrets import resolve_api_key
 
 
 @dataclass(frozen=True)
@@ -113,9 +113,9 @@ class OpenAICompatibleClient:
         max_output_tokens: int | None = None,
         reasoning_effort: str | None = None,
     ) -> Completion:
-        api_key = os.environ.get(self._api_key_env)
+        api_key = resolve_api_key(self._api_key_env)
         if not api_key:
-            raise ProviderPreflightError(f"环境变量 {self._api_key_env} 未配置")
+            raise ProviderPreflightError(f"环境变量或密钥库 {self._api_key_env} 未配置")
 
         payload: dict[str, object] = {
             "model": model,

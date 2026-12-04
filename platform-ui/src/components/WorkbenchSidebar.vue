@@ -6,30 +6,26 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 
 import { profilesApi, runsApi } from '@/api/client';
 import type {
-  CustomModelPreset,
-  CustomModelPresetCreatePayload,
   FactoryRoutingRole,
-  ModelRoleConfig,
-  ModelRoleUpdateItem,
   ProfileOption,
   ProjectSummary,
   RunMode,
 } from '@/api/types';
+import ModelConfigModal from '@/components/ModelConfigModal.vue';
 import SafeText from '@/components/SafeText.vue';
 import {
-  addCustomModelPreset,
-  deleteCustomModelPreset,
   deleteProject,
   refreshModelConfig,
   refreshProfiles,
   refreshProjectRuns,
   refreshProjects,
-  saveModelConfig,
   setDefaultRunMode,
+  setModelConfigModalOpen,
   setProjectRoutingSnapshot,
   useWorkspaceStore,
 } from '@/stores/workspace';
 import { describeError } from '@/utils/errors';
+import { formatDateTime } from '@/utils/format';
 
 const route = useRoute();
 const router = useRouter();
@@ -40,37 +36,10 @@ const searchQuery = ref('');
 // 每个项目下拉框内当前查看的子面板：历史运行 vs 模型路由
 const projectDropdownView = reactive<Record<number, 'runs' | 'routing'>>({});
 
-// 自定义模型库管理状态
-const TOOL_REQUIRED_ROLES = new Set(['coding', 'complex_repair', 'dept_coder', 'dept_tester']);
-const showAddPreset = ref(false);
-const savingPreset = ref(false);
-const deletingPresetId = ref<string | null>(null);
-const updatingRole = ref<string | null>(null);
-const presetForm = reactive<CustomModelPresetCreatePayload>({
-  name: '',
-  provider: 'openai_compatible',
-  model: '',
-  base_url: 'https://api.deepseek.com/v1',
-  api_key_env: 'DEEPSEEK_API_KEY',
-  supports_tools: true,
-  max_output_tokens: 8192,
-  timeout_seconds: 180,
-});
-
-// 模型配置编辑状态（点击角色标题可展开微调高级参数）
-const editingRole = ref<string | null>(null);
-const savingRole = ref(false);
-const modelError = ref('');
-const roleForm = reactive<ModelRoleUpdateItem>({
-  role: '',
-  provider: '',
-  model: '',
-  base_url: '',
-  api_key_env: '',
-  enabled: true,
-  supports_tools: true,
-  max_output_tokens: 8192,
-  timeout_seconds: 180,
+// 居中模型配置大弹窗开关（与全局 store 同步，支持项目会话内快捷跳转）
+const modelModalOpen = computed({
+  get: () => workspace.modelConfigModalOpen,
+  set: (val: boolean) => setModelConfigModalOpen(val),
 });
 
 // 技术选型 AI 解释
@@ -85,142 +54,33 @@ const filteredProjects = computed(() => {
   );
 });
 
-const readyRolesCount = computed(() => {
-  const roles = workspace.modelConfig?.roles ?? [];
-  return roles.filter((r) => r.enabled && r.api_key_present).length;
-});
-
-const customModels = computed<CustomModelPreset[]>(() => {
+const configuredModelCount = computed(() => {
   const fromApi = workspace.modelConfig?.custom_models;
-  if (fromApi && fromApi.length > 0) {
-    return fromApi;
+  if (Array.isArray(fromApi)) {
+    return fromApi.length;
   }
-  // 兜底：当后端旧响应未返回 custom_models 时，从现有角色去重推导可选列表
   const seen = new Set<string>();
-  const derived: CustomModelPreset[] = [];
   for (const r of workspace.modelConfig?.roles ?? []) {
-    const key = `${r.provider}|${r.model}|${r.base_url}|${r.api_key_env}`;
-    if (seen.has(key) || !r.model) continue;
-    seen.add(key);
-    derived.push({
-      id: `${r.provider}-${r.model}`.toLowerCase().replace(/[^a-z0-9._-]+/g, '-'),
-      name: `${r.model} (${r.provider})`,
-      provider: r.provider,
-      model: r.model,
-      base_url: r.base_url,
-      base_url_host: r.base_url_host,
-      api_key_env: r.api_key_env,
-      api_key_present: r.api_key_present,
-      supports_tools: r.supports_tools,
-      max_output_tokens: r.max_output_tokens,
-      timeout_seconds: r.timeout_seconds,
-      removable: false,
-    });
+    if (!r.model) continue;
+    seen.add(`${r.provider}|${r.model}|${r.base_url}|${r.api_key_env}`);
   }
-  return derived;
+  return seen.size;
 });
 
-function matchedPresetIdForRole(role: ModelRoleConfig): string {
-  const found = customModels.value.find(
-    (p) =>
-      p.provider === role.provider &&
-      p.model === role.model &&
-      p.base_url === role.base_url &&
-      p.api_key_env === role.api_key_env,
-  );
-  return found?.id ?? '';
+const configuredBundleCount = computed(
+  () => workspace.modelConfig?.bundles?.length ?? 0,
+);
+
+function formatFrontendStack(lang: string | null): string {
+  if (!lang) return 'Vue 3 + TS';
+  const upper = lang.toUpperCase();
+  if (upper === 'TS' || upper === 'TYPESCRIPT') return 'Vue 3 + TypeScript';
+  if (upper === 'JS' || upper === 'JAVASCRIPT') return 'Vue 3 + JavaScript';
+  return `Vue 3 + ${lang}`;
 }
 
-function isPresetIncompatibleForRole(role: ModelRoleConfig, preset: CustomModelPreset): boolean {
-  return TOOL_REQUIRED_ROLES.has(role.role) && !preset.supports_tools;
-}
-
-function resetPresetForm(): void {
-  presetForm.name = '';
-  presetForm.provider = 'openai_compatible';
-  presetForm.model = '';
-  presetForm.base_url = 'https://api.deepseek.com/v1';
-  presetForm.api_key_env = 'DEEPSEEK_API_KEY';
-  presetForm.supports_tools = true;
-  presetForm.max_output_tokens = 8192;
-  presetForm.timeout_seconds = 180;
-}
-
-async function onAddCustomPreset(): Promise<void> {
-  const model = presetForm.model.trim();
-  const provider = presetForm.provider.trim();
-  const baseUrl = presetForm.base_url.trim();
-  const apiKeyEnv = presetForm.api_key_env.trim();
-  if (!model || !provider || !baseUrl || !apiKeyEnv) {
-    modelError.value = '请完整填写模型名、提供方、接口地址与密钥环境变量名。';
-    return;
-  }
-  savingPreset.value = true;
-  modelError.value = '';
-  try {
-    await addCustomModelPreset({
-      name: presetForm.name.trim() || model,
-      provider,
-      model,
-      base_url: baseUrl,
-      api_key_env: apiKeyEnv,
-      supports_tools: presetForm.supports_tools,
-      max_output_tokens: presetForm.max_output_tokens || null,
-      timeout_seconds: presetForm.timeout_seconds || null,
-    });
-    ElMessage.success(`已添加自定义模型「${presetForm.name.trim() || model}」`);
-    resetPresetForm();
-    showAddPreset.value = false;
-  } catch (error) {
-    modelError.value = describeError(error).message;
-  } finally {
-    savingPreset.value = false;
-  }
-}
-
-async function onDeleteCustomPreset(preset: CustomModelPreset): Promise<void> {
-  if (!preset.removable || deletingPresetId.value) return;
-  deletingPresetId.value = preset.id;
-  modelError.value = '';
-  try {
-    await deleteCustomModelPreset(preset.id);
-    ElMessage.success(`已移除自定义模型「${preset.name}」`);
-  } catch (error) {
-    modelError.value = describeError(error).message;
-  } finally {
-    deletingPresetId.value = null;
-  }
-}
-
-async function onSelectPresetForRole(role: ModelRoleConfig, presetId: string): Promise<void> {
-  const preset = customModels.value.find((p) => p.id === presetId);
-  if (!preset) return;
-  if (isPresetIncompatibleForRole(role, preset)) {
-    modelError.value = `角色「${role.label}」必须使用支持工具调用（supports_tools=true）的模型。`;
-    return;
-  }
-  updatingRole.value = role.role;
-  modelError.value = '';
-  try {
-    await saveModelConfig([
-      {
-        role: role.role,
-        provider: preset.provider,
-        model: preset.model,
-        base_url: preset.base_url,
-        api_key_env: preset.api_key_env,
-        enabled: role.enabled,
-        supports_tools: preset.supports_tools,
-        max_output_tokens: preset.max_output_tokens ?? role.max_output_tokens ?? 8192,
-        timeout_seconds: preset.timeout_seconds ?? role.timeout_seconds ?? 180,
-      },
-    ]);
-    ElMessage.success(`已为「${role.label}」切换为 ${preset.name}`);
-  } catch (error) {
-    modelError.value = describeError(error).message;
-  } finally {
-    updatingRole.value = null;
-  }
+function openModelConfigModal(): void {
+  modelModalOpen.value = true;
 }
 
 function isActiveProject(projectId: number): boolean {
@@ -395,51 +255,6 @@ function onModeChange(mode: RunMode): void {
   setDefaultRunMode(mode);
 }
 
-function startEditRole(role: ModelRoleConfig): void {
-  modelError.value = '';
-  if (editingRole.value === role.role) {
-    editingRole.value = null;
-    return;
-  }
-  editingRole.value = role.role;
-  roleForm.role = role.role;
-  roleForm.provider = role.provider;
-  roleForm.model = role.model;
-  roleForm.base_url = role.base_url;
-  roleForm.api_key_env = role.api_key_env;
-  roleForm.enabled = role.enabled;
-  roleForm.supports_tools = role.supports_tools;
-  roleForm.max_output_tokens = role.max_output_tokens ?? 8192;
-  roleForm.timeout_seconds = role.timeout_seconds ?? 180;
-}
-
-async function onSaveRole(): Promise<void> {
-  if (!roleForm.role) return;
-  savingRole.value = true;
-  modelError.value = '';
-  try {
-    await saveModelConfig([
-      {
-        role: roleForm.role,
-        provider: roleForm.provider.trim(),
-        model: roleForm.model.trim(),
-        base_url: roleForm.base_url.trim(),
-        api_key_env: roleForm.api_key_env.trim(),
-        enabled: roleForm.enabled,
-        supports_tools: roleForm.supports_tools,
-        max_output_tokens: roleForm.max_output_tokens || null,
-        timeout_seconds: roleForm.timeout_seconds || null,
-      },
-    ]);
-    ElMessage.success(`已保存角色 ${roleForm.role} 的模型路由配置`);
-    editingRole.value = null;
-  } catch (error) {
-    modelError.value = describeError(error).message;
-  } finally {
-    savingRole.value = false;
-  }
-}
-
 async function onExplainProfile(option: ProfileOption): Promise<void> {
   const targetProjectId = workspace.activeProjectId ?? workspace.projects[0]?.id;
   if (!targetProjectId) {
@@ -493,7 +308,7 @@ onMounted(() => {
           data-testid="sidebar-tab-models"
           @click="activeTab = 'models'"
         >
-          模型配置
+          工具配置
         </button>
       </div>
 
@@ -566,6 +381,7 @@ onMounted(() => {
               @click="toggleProjectRuns(project)"
             >
               <span class="sb-project-name">{{ project.name }}</span>
+              <span class="sb-project-time af-mono">{{ formatDateTime(project.created_at).slice(5) }}</span>
             </button>
             <div class="sb-row-trailing">
               <span
@@ -621,7 +437,7 @@ onMounted(() => {
               </button>
             </div>
 
-            <!-- Sub-tab 1: Historical Chat & Runs (Click inside dropdown to navigate) -->
+            <!-- Sub-tab 1: Historical Chat & Runs -->
             <template v-if="getDropdownView(project.id) === 'runs'">
               <button
                 type="button"
@@ -670,7 +486,7 @@ onMounted(() => {
                 <button
                   type="button"
                   class="sb-link-btn"
-                  @click.stop="activeTab = 'models'"
+                  @click.stop="openModelConfigModal"
                 >
                   去编辑
                 </button>
@@ -702,8 +518,33 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- TAB 2: MODEL CONFIGURATION & ROUTING -->
+    <!-- TAB 2: TOOL CONFIGURATION (Model Config at Top + Default Run Mode + Tech Profiles) -->
     <div v-show="activeTab === 'models'" class="sb-body af-scroll" data-testid="sidebar-model-config">
+      <!-- Model Config Modal Trigger (Top-most for novice discoverability) -->
+      <div class="sb-card sb-model-entry-card" data-testid="sidebar-model-entry-card">
+        <div class="sb-card-head">
+          <span class="sb-card-title">模型配置</span>
+          <span class="sb-muted-tag af-mono">
+            {{ configuredModelCount }} 模型{{ configuredBundleCount ? ` · ${configuredBundleCount} 搭配` : '' }}
+          </span>
+        </div>
+        <p class="sb-hint">
+          配置 BASE_URL 与 API_KEY 自动拉取模型，并管理整套角色模型搭配方案。
+        </p>
+        <button
+          type="button"
+          class="sb-model-config-btn"
+          data-testid="open-model-config-btn"
+          @click="openModelConfigModal"
+        >
+          <svg class="sb-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span>模型配置</span>
+        </button>
+      </div>
+
       <!-- Default Run Mode -->
       <div class="sb-card">
         <div class="sb-card-head">
@@ -729,10 +570,10 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- Technical Profile Summary -->
-      <div class="sb-card">
+      <!-- Existing Technical Profiles -->
+      <div class="sb-card" data-testid="sidebar-tech-profiles">
         <div class="sb-card-head">
-          <span class="sb-card-title">技术选型组合</span>
+          <span class="sb-card-title">已有技术选型</span>
           <button
             type="button"
             class="sb-link-btn"
@@ -743,17 +584,19 @@ onMounted(() => {
         </div>
         <div v-if="workspace.profiles.length" class="sb-profile-list">
           <div
-            v-for="opt in workspace.profiles.slice(0, 2)"
-            :key="opt.profile_id"
+            v-for="opt in workspace.profiles"
+            :key="`${opt.profile_id}@${opt.profile_version}`"
             class="sb-profile-item"
           >
             <div class="sb-profile-top">
               <span class="af-mono sb-profile-id">{{ opt.profile_id }}@{{ opt.profile_version }}</span>
               <span v-if="opt.recommended" class="sb-ok-badge">推荐</span>
             </div>
-            <div class="sb-profile-meta">
-              {{ opt.frontend_language ?? 'TS' }} · {{ opt.orm ?? 'MyBatis-Plus' }}
+            <div class="sb-profile-tags">
+              <span class="sb-tech-tag">{{ formatFrontendStack(opt.frontend_language) }}</span>
+              <span class="sb-tech-tag">Spring Boot + {{ opt.orm ?? 'MyBatis-Plus' }}</span>
             </div>
+            <p v-if="opt.notes.length" class="sb-profile-note">{{ opt.notes[0] }}</p>
             <button
               type="button"
               class="sb-link-btn"
@@ -764,292 +607,44 @@ onMounted(() => {
             </button>
           </div>
         </div>
-        <div v-else class="sb-hint af-mono">demo-ts-mp@0.3 · Vue3+TS / SpringBoot</div>
+        <div v-else class="sb-profile-list">
+          <div class="sb-profile-item">
+            <div class="sb-profile-top">
+              <span class="af-mono sb-profile-id">demo-ts-mp@0.3</span>
+              <span class="sb-ok-badge">推荐</span>
+            </div>
+            <div class="sb-profile-tags">
+              <span class="sb-tech-tag">Vue 3 + TypeScript</span>
+              <span class="sb-tech-tag">Spring Boot + MyBatis-Plus</span>
+            </div>
+          </div>
+          <div class="sb-profile-item">
+            <div class="sb-profile-top">
+              <span class="af-mono sb-profile-id">demo-js-mp@0.1</span>
+            </div>
+            <div class="sb-profile-tags">
+              <span class="sb-tech-tag">Vue 3 + JavaScript</span>
+              <span class="sb-tech-tag">Spring Boot + MyBatis-Plus</span>
+            </div>
+          </div>
+          <div class="sb-profile-item">
+            <div class="sb-profile-top">
+              <span class="af-mono sb-profile-id">demo-ts-mb@0.1</span>
+            </div>
+            <div class="sb-profile-tags">
+              <span class="sb-tech-tag">Vue 3 + TypeScript</span>
+              <span class="sb-tech-tag">Spring Boot + MyBatis</span>
+            </div>
+          </div>
+        </div>
         <div v-if="profileExplanation" class="sb-explain-box">
           <SafeText :text="profileExplanation" />
         </div>
       </div>
-
-      <!-- Custom Model Library (Unified Add Custom Model) -->
-      <div class="sb-card" data-testid="custom-models-section">
-        <div class="sb-card-head">
-          <span class="sb-card-title">自定义模型库 ({{ customModels.length }})</span>
-          <button
-            type="button"
-            class="sb-add-model-btn"
-            data-testid="add-custom-model-btn"
-            :aria-label="showAddPreset ? '收起添加模型表单' : '添加自定义模型'"
-            :title="showAddPreset ? '收起' : '添加自定义模型'"
-            @click="showAddPreset = !showAddPreset; modelError = ''"
-          >
-            <svg class="sb-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line v-if="!showAddPreset" x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
-          </button>
-        </div>
-
-        <!-- Add Custom Model Form -->
-        <div v-if="showAddPreset" class="sb-preset-form" data-testid="custom-model-form">
-          <label class="sb-field">
-            <span>显示名称（可选）</span>
-            <input
-              v-model="presetForm.name"
-              type="text"
-              class="sb-input"
-              placeholder="例如 DeepSeek Chat / Qwen3 Coder"
-              data-testid="preset-name-input"
-            />
-          </label>
-          <label class="sb-field">
-            <span>模型名 (model)</span>
-            <input
-              v-model="presetForm.model"
-              type="text"
-              class="sb-input af-mono"
-              placeholder="例如 deepseek-chat"
-              data-testid="preset-model-input"
-            />
-          </label>
-          <label class="sb-field">
-            <span>提供方 (provider)</span>
-            <input
-              v-model="presetForm.provider"
-              type="text"
-              class="sb-input af-mono"
-              placeholder="例如 openai_compatible"
-              data-testid="preset-provider-input"
-            />
-          </label>
-          <label class="sb-field">
-            <span>接口地址 (base_url)</span>
-            <input
-              v-model="presetForm.base_url"
-              type="text"
-              class="sb-input af-mono"
-              placeholder="https://api.deepseek.com/v1"
-              data-testid="preset-baseurl-input"
-            />
-          </label>
-          <label class="sb-field">
-            <span>密钥环境变量名 (api_key_env)</span>
-            <input
-              v-model="presetForm.api_key_env"
-              type="text"
-              class="sb-input af-mono"
-              placeholder="例如 DEEPSEEK_API_KEY"
-              data-testid="preset-env-input"
-            />
-          </label>
-          <div class="sb-field-grid">
-            <label class="sb-field">
-              <span>最大输出 Token</span>
-              <input v-model.number="presetForm.max_output_tokens" type="number" min="256" class="sb-input af-mono" />
-            </label>
-            <label class="sb-field">
-              <span>超时 (秒)</span>
-              <input v-model.number="presetForm.timeout_seconds" type="number" min="10" class="sb-input af-mono" />
-            </label>
-          </div>
-          <label class="sb-check">
-            <input v-model="presetForm.supports_tools" type="checkbox" />
-            <span>支持工具调用 (supports_tools)</span>
-          </label>
-          <div class="sb-editor-actions">
-            <button type="button" class="sb-btn-ghost" @click="showAddPreset = false">取消</button>
-            <button
-              type="button"
-              class="sb-btn-primary"
-              :disabled="savingPreset"
-              data-testid="submit-custom-model-btn"
-              @click="onAddCustomPreset"
-            >
-              {{ savingPreset ? '添加中...' : '添加到模型库' }}
-            </button>
-          </div>
-        </div>
-
-        <!-- Saved Custom Models List -->
-        <div v-if="customModels.length" class="sb-preset-list">
-          <div
-            v-for="preset in customModels"
-            :key="preset.id"
-            class="sb-preset-item"
-            :data-testid="`custom-model-item-${preset.id}`"
-          >
-            <span
-              class="sb-key-dot"
-              :class="preset.api_key_present ? 'dot-ok' : 'dot-warn'"
-              :title="`${preset.api_key_env}: ${preset.api_key_present ? '已注入' : '未注入'}`"
-            />
-            <div class="sb-preset-info">
-              <div class="sb-preset-name">{{ preset.name }}</div>
-              <div class="af-mono sb-preset-meta">
-                {{ preset.model }} · {{ preset.base_url_host || preset.provider }}
-              </div>
-            </div>
-            <button
-              v-if="preset.removable"
-              type="button"
-              class="sb-del-preset-btn"
-              :disabled="deletingPresetId === preset.id"
-              :data-testid="`delete-preset-${preset.id}`"
-              title="从模型库移除"
-              @click="onDeleteCustomPreset(preset)"
-            >
-              ×
-            </button>
-          </div>
-        </div>
-        <div v-else class="sb-hint">暂无自定义模型，点击右上角「+ 添加自定义模型」开始。</div>
-      </div>
-
-      <!-- A04 Role Model Allocation via Dropdown -->
-      <div class="sb-section-head">
-        <span>角色模型分配</span>
-        <span class="af-mono" style="color: var(--af-ok);">
-          {{ readyRolesCount }}/{{ workspace.modelConfig?.roles.length ?? 0 }} 就绪
-        </span>
-      </div>
-
-      <el-alert
-        v-if="modelError"
-        :title="modelError"
-        type="error"
-        :closable="false"
-        show-icon
-        class="sb-error"
-      />
-
-      <div v-if="workspace.modelConfigLoading && !workspace.modelConfig" class="sb-empty">
-        读取模型配置中...
-      </div>
-
-      <div v-else class="sb-role-list">
-        <div
-          v-for="role in workspace.modelConfig?.roles ?? []"
-          :key="role.role"
-          class="sb-role-card"
-          :class="{ editing: editingRole === role.role }"
-          :data-testid="`model-role-${role.role}`"
-        >
-          <button
-            type="button"
-            class="sb-role-summary"
-            title="点击展开单角色高级参数微调"
-            @click="startEditRole(role)"
-          >
-            <div class="sb-role-info">
-              <div class="sb-role-title-row">
-                <span class="sb-role-label">{{ role.label }}</span>
-                <span
-                  class="sb-role-badge"
-                  :class="role.enabled ? 'badge-on' : 'badge-off'"
-                >
-                  {{ role.enabled ? '启用' : '停用' }}
-                </span>
-              </div>
-              <div class="af-mono sb-role-sub">
-                {{ role.role }}
-              </div>
-            </div>
-            <span
-              class="sb-key-dot"
-              :class="role.api_key_present ? 'dot-ok' : 'dot-warn'"
-              :title="`${role.api_key_env}: ${role.api_key_present ? '已注入' : '未注入'}`"
-            />
-          </button>
-
-          <!-- Direct Dropdown Selector from Custom Model Library -->
-          <div class="sb-role-select-wrap">
-            <select
-              class="sb-role-select af-mono"
-              :value="matchedPresetIdForRole(role)"
-              :disabled="updatingRole === role.role || !customModels.length"
-              :aria-label="`为 ${role.label} 选择模型`"
-              :data-testid="`role-model-select-${role.role}`"
-              @change="onSelectPresetForRole(role, ($event.target as HTMLSelectElement).value)"
-            >
-              <option v-if="!matchedPresetIdForRole(role)" value="" disabled>
-                {{ role.model }}（当前自定义）
-              </option>
-              <option
-                v-for="preset in customModels"
-                :key="preset.id"
-                :value="preset.id"
-                :disabled="isPresetIncompatibleForRole(role, preset)"
-              >
-                {{ preset.name }} ({{ preset.model }}){{ isPresetIncompatibleForRole(role, preset) ? ' [需工具调用]' : '' }}
-              </option>
-            </select>
-          </div>
-
-          <!-- Inline Editor for this Role -->
-          <div v-if="editingRole === role.role" class="sb-role-editor">
-            <label class="sb-field">
-              <span>提供方 (provider)</span>
-              <input v-model="roleForm.provider" type="text" class="sb-input af-mono" />
-            </label>
-            <label class="sb-field">
-              <span>模型名 (model)</span>
-              <input
-                v-model="roleForm.model"
-                type="text"
-                class="sb-input af-mono"
-                data-testid="edit-role-model"
-              />
-            </label>
-            <label class="sb-field">
-              <span>接口地址 (base_url)</span>
-              <input v-model="roleForm.base_url" type="text" class="sb-input af-mono" />
-            </label>
-            <label class="sb-field">
-              <span>密钥环境变量名 (api_key_env)</span>
-              <input
-                v-model="roleForm.api_key_env"
-                type="text"
-                class="sb-input af-mono"
-                placeholder="例如 DEEPSEEK_API_KEY"
-              />
-            </label>
-            <div class="sb-field-grid">
-              <label class="sb-field">
-                <span>最大输出 Token</span>
-                <input v-model.number="roleForm.max_output_tokens" type="number" min="256" class="sb-input af-mono" />
-              </label>
-              <label class="sb-field">
-                <span>超时 (秒)</span>
-                <input v-model.number="roleForm.timeout_seconds" type="number" min="10" class="sb-input af-mono" />
-              </label>
-            </div>
-            <div class="sb-check-row">
-              <label class="sb-check">
-                <input v-model="roleForm.enabled" type="checkbox" />
-                <span>启用该角色</span>
-              </label>
-              <label class="sb-check">
-                <input v-model="roleForm.supports_tools" type="checkbox" />
-                <span>支持工具调用</span>
-              </label>
-            </div>
-            <div class="sb-editor-actions">
-              <button type="button" class="sb-btn-ghost" @click="editingRole = null">取消</button>
-              <button
-                type="button"
-                class="sb-btn-primary"
-                :disabled="savingRole"
-                data-testid="save-model-role"
-                @click="onSaveRole"
-              >
-                {{ savingRole ? '保存中...' : '保存配置' }}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Bottom Minimal Status -->
     </div>
+
+    <!-- Centered Large Model Configuration Modal -->
+    <ModelConfigModal v-model="modelModalOpen" />
   </aside>
 </template>
 
@@ -1122,11 +717,6 @@ onMounted(() => {
 .sb-icon {
   width: 14px;
   height: 14px;
-}
-
-.sb-icon-xs {
-  width: 13px;
-  height: 13px;
 }
 
 .sb-body {
@@ -1250,8 +840,9 @@ onMounted(() => {
   flex: 1;
   min-width: 0;
   display: flex;
-  align-items: center;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
   border: none;
   background: transparent;
   color: var(--af-fg);
@@ -1261,6 +852,7 @@ onMounted(() => {
 }
 
 .sb-project-name {
+  max-width: 100%;
   font-size: 12.5px;
   font-weight: 500;
   overflow: hidden;
@@ -1268,11 +860,17 @@ onMounted(() => {
   white-space: nowrap;
 }
 
+.sb-project-time {
+  font-size: 10px;
+  color: var(--af-muted);
+  line-height: 1.2;
+}
+
 .sb-row-trailing {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  min-width: 44px;
+  gap: 4px;
   height: 22px;
   flex-shrink: 0;
 }
@@ -1286,7 +884,7 @@ onMounted(() => {
 }
 
 .sb-delete-btn {
-  display: none;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 22px;
@@ -1295,8 +893,15 @@ onMounted(() => {
   border-radius: 5px;
   background: transparent;
   color: var(--af-muted);
+  opacity: 0.4;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.sb-project-row:hover .sb-delete-btn,
+.sb-project-row:focus-within .sb-delete-btn,
+.sb-project-card.active .sb-delete-btn {
+  opacity: 1;
 }
 
 .sb-delete-btn:hover {
@@ -1305,24 +910,13 @@ onMounted(() => {
 }
 
 .sb-delete-btn:disabled {
-  opacity: 0.45;
+  opacity: 0.35;
   cursor: not-allowed;
 }
 
 .sb-trash-icon {
   width: 13px;
   height: 13px;
-}
-
-/* 鼠标移到对应项目行上时，右侧状态徽标切换为垃圾桶图标 */
-.sb-project-row:hover .sb-status-pill,
-.sb-project-row:focus-within .sb-status-pill {
-  display: none;
-}
-
-.sb-project-row:hover .sb-delete-btn,
-.sb-project-row:focus-within .sb-delete-btn {
-  display: inline-flex;
 }
 
 .pill-draft {
@@ -1483,7 +1077,7 @@ onMounted(() => {
 }
 
 .sb-muted-tag {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--af-muted);
 }
 
@@ -1516,7 +1110,7 @@ onMounted(() => {
 .sb-hint {
   margin: 0;
   font-size: 11px;
-  line-height: 1.45;
+  line-height: 1.5;
   color: var(--af-muted);
 }
 
@@ -1541,13 +1135,13 @@ onMounted(() => {
 }
 
 .sb-profile-item {
-  padding: 6px 8px;
+  padding: 8px 9px;
   border-radius: 7px;
   background: var(--af-surface-2);
   border: 1px solid var(--af-border);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 5px;
 }
 
 .sb-profile-top {
@@ -1570,8 +1164,25 @@ onMounted(() => {
   color: var(--af-ok);
 }
 
-.sb-profile-meta {
+.sb-profile-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.sb-tech-tag {
+  font-size: 10.5px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--af-surface);
+  border: 1px solid var(--af-border);
+  color: var(--af-fg-secondary);
+}
+
+.sb-profile-note {
+  margin: 0;
   font-size: 11px;
+  line-height: 1.45;
   color: var(--af-muted);
 }
 
@@ -1584,194 +1195,25 @@ onMounted(() => {
   color: var(--af-fg-secondary);
 }
 
-.sb-error {
-  margin-bottom: 4px;
-}
-
-.sb-add-model-btn {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
+.sb-model-config-btn {
+  display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--af-border-strong);
-  background: var(--af-btn-ghost-bg);
-  color: var(--af-fg);
-  padding: 0;
-  border-radius: 6px;
-  cursor: pointer;
-}
-
-.sb-add-model-btn:hover {
-  background: var(--af-btn-ghost-hover);
-}
-
-.sb-preset-form {
-  display: flex;
-  flex-direction: column;
   gap: 7px;
-  padding: 8px;
-  border-radius: 8px;
-  border: 1px solid var(--af-accent-border);
-  background: var(--af-surface-2);
-}
-
-.sb-preset-list {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-
-.sb-preset-item {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 8px;
-  border-radius: 7px;
-  border: 1px solid var(--af-border);
-  background: var(--af-surface-2);
-}
-
-.sb-preset-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.sb-preset-name {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--af-fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sb-preset-meta {
-  font-size: 10px;
-  color: var(--af-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sb-del-preset-btn {
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--af-muted);
-  font-size: 14px;
-  line-height: 1;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.sb-del-preset-btn:hover {
-  background: var(--af-err-soft);
-  color: var(--af-err);
-}
-
-.sb-role-select-wrap {
-  padding: 0 8px 8px;
-}
-
-.sb-role-select {
   width: 100%;
-  height: 28px;
-  padding: 0 7px;
-  border-radius: 6px;
-  border: 1px solid var(--af-border-strong);
-  background: var(--af-surface-2);
-  color: var(--af-fg);
-  font-size: 11px;
-  outline: none;
-  cursor: pointer;
-}
-
-.sb-role-select:focus {
-  border-color: var(--af-accent);
-}
-
-.sb-role-select:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.sb-role-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.sb-role-card {
+  height: 34px;
   border-radius: 8px;
-  border: 1px solid var(--af-border);
-  background: var(--af-surface);
-  overflow: hidden;
-}
-
-.sb-role-card.editing {
-  border-color: var(--af-accent-border);
-}
-
-.sb-role-summary {
-  width: 100%;
-  border: none;
-  background: transparent;
-  padding: 7px 9px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  cursor: pointer;
-  text-align: left;
-  color: var(--af-fg);
-}
-
-.sb-role-summary:hover {
-  background: var(--af-surface-hover);
-}
-
-.sb-role-info {
-  min-width: 0;
-  flex: 1;
-}
-
-.sb-role-title-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.sb-role-label {
-  font-size: 12px;
+  border: 1px solid var(--af-btn-primary-bg);
+  background: var(--af-btn-primary-bg);
+  color: var(--af-btn-primary-fg);
+  font-size: 12.5px;
   font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease;
 }
 
-.sb-role-badge {
-  font-size: 10px;
-  padding: 0 5px;
-  border-radius: 4px;
-}
-
-.badge-on {
-  background: var(--af-ok-soft);
-  color: var(--af-ok);
-}
-
-.badge-off {
-  background: var(--af-surface-2);
-  color: var(--af-muted);
-}
-
-.sb-role-sub {
-  font-size: 10.5px;
-  color: var(--af-muted);
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sb-model-config-btn:hover {
+  background: var(--af-btn-primary-hover);
 }
 
 .sb-key-dot {
@@ -1787,127 +1229,5 @@ onMounted(() => {
 
 .dot-warn {
   background: var(--af-warn);
-}
-
-.sb-role-editor {
-  padding: 8px 9px 10px;
-  border-top: 1px solid var(--af-border);
-  background: var(--af-surface-2);
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-}
-
-.sb-field {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 11px;
-  color: var(--af-muted);
-}
-
-.sb-input {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 6px;
-  border: 1px solid var(--af-border-strong);
-  background: var(--af-surface);
-  color: var(--af-fg);
-  font-size: 11.5px;
-  outline: none;
-  width: 100%;
-}
-
-.sb-input:focus {
-  border-color: var(--af-accent);
-}
-
-.sb-field-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-
-.sb-check-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.sb-check {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  color: var(--af-fg-secondary);
-  cursor: pointer;
-}
-
-.sb-editor-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
-  padding-top: 4px;
-}
-
-.sb-btn-ghost,
-.sb-btn-primary {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 6px;
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.sb-btn-ghost {
-  border: 1px solid var(--af-border-strong);
-  background: transparent;
-  color: var(--af-fg-secondary);
-}
-
-.sb-btn-primary {
-  border: 1px solid var(--af-btn-primary-bg);
-  background: var(--af-btn-primary-bg);
-  color: var(--af-btn-primary-fg);
-}
-
-.sb-btn-primary:hover:not(:disabled) {
-  background: var(--af-btn-primary-hover);
-}
-
-.sb-btn-primary:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.sb-security-note {
-  padding-top: 2px;
-}
-
-.sb-footer {
-  height: 34px;
-  flex-shrink: 0;
-  border-top: 1px solid var(--af-border);
-  padding: 0 12px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--af-muted);
-}
-
-.sb-footer-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 99px;
-  background: var(--af-ok);
-}
-
-.sb-footer-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 </style>

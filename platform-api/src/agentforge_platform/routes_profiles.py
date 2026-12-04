@@ -14,6 +14,7 @@ from agentforge_platform.middleware import get_request_id
 from agentforge_platform.models import Project
 from agentforge_platform.profile_explain import explain_profile
 from agentforge_platform.profiles_matrix import find_option, list_profile_options
+from agentforge_platform.project_routing import enter_project_routing
 from agentforge_platform.responses import ApiResponse
 
 router = APIRouter(prefix="/api", tags=["profiles"])
@@ -74,7 +75,8 @@ def explain_profile_option(
     option = find_option(payload.profile_id)
     if option is None:
         raise AppException(ErrorCode.NOT_FOUND, "未认证的 Profile 组合。", status_code=404)
-    explanation, thinking_mode, reasoning_effort = explain_profile(db, project, option)
+    with enter_project_routing(project):
+        explanation, thinking_mode, reasoning_effort = explain_profile(db, project, option)
     return ApiResponse(
         request_id=get_request_id(request),
         data=ProfileExplanationView(

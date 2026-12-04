@@ -31,7 +31,13 @@ from agentforge_platform.spec import (
     TechnicalProfile,
 )
 from agentforge_platform.spec import Field as SpecField
-from agentforge_platform.spec_service import canonical_json, content_hash, latest_spec, put_draft
+from agentforge_platform.spec_service import (
+    canonical_json,
+    content_hash,
+    latest_spec,
+    load_spec,
+    put_draft,
+)
 
 _UNSAFE_OUTPUT = re.compile(
     r"https?://|javascript:|<script|sk-[A-Za-z0-9]{12,}|api[_ -]?key|密钥|令牌|环境变量|\bcurl\b|\bshell\b|终端|执行命令",
@@ -50,7 +56,26 @@ _ACTION_ALIASES = {
     "新增": "create", "创建": "create", "查看": "read", "读取": "read", "查询": "read",
     "修改": "update", "编辑": "update", "删除": "delete",
 }
-_TYPE_ALIASES = {"字符串": "string", "文本": "text", "整数": "int", "日期": "date", "日期时间": "datetime", "布尔": "boolean"}
+_TYPE_ALIASES = {
+    "字符串": "string",
+    "文本": "text",
+    "整数": "int",
+    "日期": "date",
+    "日期时间": "datetime",
+    "布尔": "boolean",
+    "varchar": "string",
+    "str": "string",
+    "enum": "string",
+    "bigint": "long",
+    "float": "decimal",
+    "double": "decimal",
+    "number": "decimal",
+    "numeric": "decimal",
+    "bigdecimal": "decimal",
+    "timestamp": "datetime",
+    "localdatetime": "datetime",
+    "localdate": "date",
+}
 _MAX_OUTPUT_TOKENS = 2048
 _MAX_INPUT_TOKENS = 6000
 
@@ -253,7 +278,8 @@ def _safe_factory_candidate(candidate: FactoryExtractionPayload) -> SoftwareSpec
         seen_entities.add(entity.name)
         for field in entity.fields:
             field.name = _FIELD_ALIASES.get(field.name, field.name)
-            field.type = _TYPE_ALIASES.get(field.type, field.type)
+            norm_type = field.type.strip().lower()
+            field.type = _TYPE_ALIASES.get(field.type, _TYPE_ALIASES.get(norm_type, norm_type))
             if _IDENTIFIER.fullmatch(field.name) is None:
                 raise ValueError(f"模型输出含非法字段名：{entity.name}.{field.name!r}")
             if field.type not in allowed_types:
@@ -350,8 +376,11 @@ def extract_requirement(
     current_version = latest.version if latest is not None else 0
     if expected_version != current_version:
         raise AppException(ErrorCode.SPEC_CONFLICT, "规格版本冲突。", status_code=409)
-    if latest is None or latest.confirmed_at is not None:
+    if latest is None:
         draft = put_draft(db, project, expected_version, _empty_spec())
+    elif latest.confirmed_at is not None:
+        # 基于已确认版本克隆创建新草稿，避免提取失败时用空白占位覆盖历史已确认规格
+        draft = put_draft(db, project, expected_version, load_spec(latest))
     else:
         draft = latest
     db.commit()
@@ -359,7 +388,7 @@ def extract_requirement(
 
     factory_mode = factory_pipeline_enabled()
     provider = default_user_interaction_client(client)
-    max_out = 4096 if factory_mode else _MAX_OUTPUT_TOKENS
+    max_out = 6144 if factory_mode else _MAX_OUTPUT_TOKENS
     for attempt in range(2):
         prompt = _prompt(project.requirement_text, correction=attempt == 1, factory_mode=factory_mode)
         try:

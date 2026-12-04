@@ -1,14 +1,24 @@
 import type {
   AccountInfo,
+  CustomModelPresetBatchPayload,
   CustomModelPresetCreatePayload,
   FactoryRunView,
   InterviewAnswer,
   InterviewView,
+  ModelBundleUpsertPayload,
   ModelConfigView,
+  ModelDiscoverPayload,
+  ModelDiscoverView,
+  ModelProbePayload,
+  ModelProbeView,
   ModelRoleUpdateItem,
   ProfileExplanation,
   ProfileOption,
+  ProjectChatHistoryItem,
+  ProjectChatView,
   ProjectDetail,
+  ProjectModelRoutingUpdatePayload,
+  ProjectModelRoutingView,
   ProjectSummary,
   RunDetail,
   RunEventsData,
@@ -179,6 +189,16 @@ export const projectsApi = {
       body: { version, draft_revision: draftRevision },
     });
   },
+  chat(
+    projectId: number,
+    message: string,
+    history: ProjectChatHistoryItem[] = [],
+  ): Promise<ProjectChatView> {
+    return apiRequest(`/projects/${projectId}/chat`, {
+      method: 'POST',
+      body: { message, history },
+    });
+  },
 };
 
 export const profilesApi = {
@@ -210,9 +230,50 @@ export const modelsApi = {
       body: preset,
     });
   },
+  batchAddPresets(payload: CustomModelPresetBatchPayload): Promise<ModelConfigView> {
+    return apiRequest('/models/presets/batch', {
+      method: 'POST',
+      body: payload,
+    });
+  },
   deletePreset(presetId: string): Promise<ModelConfigView> {
     return apiRequest(`/models/presets/${encodeURIComponent(presetId)}`, {
       method: 'DELETE',
+    });
+  },
+  discoverModels(payload: ModelDiscoverPayload): Promise<ModelDiscoverView> {
+    return apiRequest('/models/discover', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  probeModel(payload: ModelProbePayload): Promise<ModelProbeView> {
+    return apiRequest('/models/probe', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  saveBundle(payload: ModelBundleUpsertPayload): Promise<ModelConfigView> {
+    return apiRequest('/models/bundles', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+  deleteBundle(bundleId: string): Promise<ModelConfigView> {
+    return apiRequest(`/models/bundles/${encodeURIComponent(bundleId)}`, {
+      method: 'DELETE',
+    });
+  },
+  getProjectRouting(projectId: number): Promise<ProjectModelRoutingView> {
+    return apiRequest(`/projects/${projectId}/model-routing`);
+  },
+  updateProjectRouting(
+    projectId: number,
+    payload: ProjectModelRoutingUpdatePayload,
+  ): Promise<ProjectModelRoutingView> {
+    return apiRequest(`/projects/${projectId}/model-routing`, {
+      method: 'PUT',
+      body: payload,
     });
   },
 };

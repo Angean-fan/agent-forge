@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -30,6 +29,7 @@ from agentforge_platform.model_gateway import (
     _find_route_candidate,
     load_custom_routes,
 )
+from agentforge_platform.model_secrets import has_api_key
 from agentforge_platform.models import (
     Artifact,
     DefectTicketRow,
@@ -55,6 +55,7 @@ from agentforge_platform.preview import (
     recycle,
     secret_env_names,
 )
+from agentforge_platform.project_routing import enter_project_routing
 from agentforge_platform.readiness import (
     ExternalService,
     code_delivery_status,
@@ -683,7 +684,7 @@ def _sanitized_routing_snapshot() -> list[FactoryRoutingRoleView]:
         parsed_url = urlparse(route.base_url or "")
         host = parsed_url.hostname or ""
         env_name = str(route.api_key_env or "")
-        key_present = bool(env_name) and bool(os.environ.get(env_name, "").strip())
+        key_present = has_api_key(env_name)
         snapshot.append(
             FactoryRoutingRoleView(
                 role=role,
@@ -896,6 +897,10 @@ def _build_factory_run_view(db: Session, run: Run) -> FactoryRunView:
     ):
         integration_rounds["frontend"] = 1
 
+    project = db.get(Project, run.project_id)
+    with enter_project_routing(project):
+        routing_snapshot = _sanitized_routing_snapshot()
+
     return FactoryRunView(
         run_id=int(run.id),
         project_id=int(run.project_id),
@@ -909,7 +914,7 @@ def _build_factory_run_view(db: Session, run: Run) -> FactoryRunView:
         open_defects=open_defects,
         resolved_defects=resolved_defects,
         cost_by_department=cost_breakdown,
-        model_routing_snapshot=_sanitized_routing_snapshot(),
+        model_routing_snapshot=routing_snapshot,
     )
 
 

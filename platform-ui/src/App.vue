@@ -23,6 +23,7 @@ const workspace = useWorkspaceStore();
 const { theme, toggleTheme } = useTheme();
 
 const loggingOut = ref(false);
+const inspectorHostEl = ref<HTMLElement | null>(null);
 const inspectorHostReady = ref(false);
 provide(INSPECTOR_HOST_KEY, inspectorHostReady);
 
@@ -91,15 +92,20 @@ function resetSideWidth(side: 'left' | 'right'): void {
 function syncInspectorHost(): void {
   inspectorHostReady.value =
     showWorkbench.value &&
-    typeof document !== 'undefined' &&
-    document.getElementById('workbench-inspector-host') !== null;
+    (inspectorHostEl.value !== null ||
+      (typeof document !== 'undefined' &&
+        document.getElementById('workbench-inspector-host') !== null));
 }
 
 onMounted(syncInspectorHost);
 onUnmounted(stopResize);
-watch(showWorkbench, () => {
-  setTimeout(syncInspectorHost, 0);
-});
+watch(
+  [showWorkbench, inspectorHostEl, () => route.fullPath],
+  () => {
+    syncInspectorHost();
+  },
+  { flush: 'post', immediate: true },
+);
 
 async function onLogout(): Promise<void> {
   loggingOut.value = true;
@@ -288,6 +294,7 @@ async function onLogout(): Promise<void> {
         />
 
         <aside
+          ref="inspectorHostEl"
           v-show="workspace.rightPanelOpen"
           id="workbench-inspector-host"
           class="wb-right"
@@ -568,10 +575,11 @@ async function onLogout(): Promise<void> {
 }
 
 .wb-right:empty::before {
-  content: '暂无内容';
+  content: '打开具体项目后，这里会显示功能规格、设计接口与验收报告';
   display: block;
-  margin: 48px 14px 0;
-  font-size: 12px;
+  margin: 56px 24px 0;
+  font-size: 12.5px;
+  line-height: 1.65;
   color: var(--af-muted);
   text-align: center;
 }

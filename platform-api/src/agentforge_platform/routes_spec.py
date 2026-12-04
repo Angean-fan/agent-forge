@@ -16,6 +16,8 @@ from agentforge_platform.errors import AppException, ErrorCode
 from agentforge_platform.final_summary import generate_final_summary
 from agentforge_platform.middleware import get_request_id
 from agentforge_platform.models import Project, SpecVersion
+from agentforge_platform.project_routing import enter_project_routing
+from agentforge_platform.requirement_chat import ChatHistoryItem, chat_about_requirement
 from agentforge_platform.requirement_extraction import extract_requirement
 from agentforge_platform.responses import ApiResponse
 from agentforge_platform.spec import (
@@ -54,6 +56,19 @@ class SpecExtractRequest(BaseModel):
 class SpecSummaryRequest(BaseModel):
     version: int = Field(ge=0)
     draft_revision: int = Field(ge=0)
+
+
+class ProjectChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=1500)
+    history: list[ChatHistoryItem] = Field(default_factory=list, max_length=20)
+
+
+class ProjectChatView(BaseModel):
+    reply: str
+    updated: bool
+    suggested_next_action: str
+    requirement: str
+    spec: SpecView | None = None
 
 
 class SpecSummaryView(BaseModel):
@@ -110,15 +125,43 @@ def _view(row: SpecVersion) -> SpecView:
     )
 
 
+def _is_empty_failed_placeholder(row: SpecVersion) -> bool:
+    """判断草稿是否为提取失败遗留的未编辑空白占位（避免遮蔽已确认的历史规格）。"""
+    if row.confirmed_at is not None or row.draft_revision > 1:
+        return False
+    try:
+        spec = load_spec(row)
+    except (ValueError, TypeError):
+        return False
+    return (
+        spec.goal == "待人工编辑的需求草稿"
+        and not spec.entities
+        and not spec.actors
+        and not spec.business_rules
+        and not spec.permissions
+    )
+
+
 @router.get("/{project_id}/spec", response_model=ApiResponse[SpecView])
 def get_spec(
     request: Request,
+    spec_id: int | None = Query(default=None, ge=1),
     project: Project = Depends(require_project_owner),
     db: Session = Depends(get_db),
 ) -> ApiResponse[SpecView]:
+    if spec_id is not None:
+        row = db.get(SpecVersion, spec_id)
+        if row is None or row.project_id != project.id:
+            raise AppException(ErrorCode.SPEC_NOT_FOUND, "指定的规格版本不存在。", status_code=404)
+        return ApiResponse(request_id=get_request_id(request), data=_view(row))
+
     latest = latest_spec(db, project.id)
     if latest is None:
         raise AppException(ErrorCode.SPEC_NOT_FOUND, "尚未创建规格草稿。", status_code=404)
+    if _is_empty_failed_placeholder(latest) and project.active_spec_id is not None:
+        active = db.get(SpecVersion, project.active_spec_id)
+        if active is not None and active.project_id == project.id:
+            return ApiResponse(request_id=get_request_id(request), data=_view(active))
     return ApiResponse(request_id=get_request_id(request), data=_view(latest))
 
 
@@ -144,8 +187,37 @@ def extract_spec(
     _csrf: None = Depends(require_csrf),
     db: Session = Depends(get_db),
 ) -> ApiResponse[SpecView]:
-    row = extract_requirement(db, project, payload.version)
+    with enter_project_routing(project):
+        row = extract_requirement(db, project, payload.version)
     return ApiResponse(request_id=get_request_id(request), data=_view(row))
+
+
+@router.post("/{project_id}/chat", response_model=ApiResponse[ProjectChatView])
+def chat_project(
+    payload: ProjectChatRequest,
+    request: Request,
+    project: Project = Depends(require_project_owner),
+    _csrf: None = Depends(require_csrf),
+    db: Session = Depends(get_db),
+) -> ApiResponse[ProjectChatView]:
+    """面向小白用户的需求对话接口：真实调用 user_interaction 模型，按需更新需求与草稿。"""
+    with enter_project_routing(project):
+        result, draft_row, updated = chat_about_requirement(
+            db,
+            project,
+            message=payload.message,
+            history=payload.history,
+        )
+    return ApiResponse(
+        request_id=get_request_id(request),
+        data=ProjectChatView(
+            reply=result.reply,
+            updated=updated,
+            suggested_next_action=result.suggested_next_action,
+            requirement=project.requirement_text,
+            spec=_view(draft_row) if draft_row is not None else None,
+        ),
+    )
 
 
 @router.post("/{project_id}/confirm", response_model=ApiResponse[SpecConfirmView])
@@ -207,7 +279,8 @@ def summarize_spec(
             status_code=422,
         )
 
-    summary, thinking_mode, reasoning_effort = generate_final_summary(db, project, latest)
+    with enter_project_routing(project):
+        summary, thinking_mode, reasoning_effort = generate_final_summary(db, project, latest)
     result = db.execute(
         update(SpecVersion)
         .where(

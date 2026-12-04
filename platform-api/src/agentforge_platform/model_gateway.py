@@ -12,6 +12,9 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -161,18 +164,44 @@ def _parse_custom_price(
     return Price(version, in_micro, out_micro, currency)
 
 
+_PROJECT_ROUTE_OVERRIDES: ContextVar[dict[str, Route] | None] = ContextVar(
+    "agentforge_project_route_overrides",
+    default=None,
+)
+
+
+def has_active_project_route_overrides() -> bool:
+    """当前执行上下文是否激活了项目级模型搭配覆盖。"""
+    active = _PROJECT_ROUTE_OVERRIDES.get()
+    return bool(active)
+
+
+@contextmanager
+def project_route_scope(overrides: dict[str, Route] | None) -> Iterator[None]:
+    """在当前请求或异步任务上下文中注入项目专用模型路由（并发隔离，退出自动还原）。"""
+    if not overrides:
+        yield
+        return
+    token = _PROJECT_ROUTE_OVERRIDES.set(dict(overrides))
+    try:
+        yield
+    finally:
+        _PROJECT_ROUTE_OVERRIDES.reset(token)
+
+
 def load_custom_routes(config_path: str | Path | None = None) -> dict[str, Route]:
     """A04：加载并严格校验用户自定义模型路由配置（``config/models.json`` 或 ``AGENTFORGE_MODELS_CONFIG``）。
 
-    未配置路径时返回空字典（回退至默认路由）。
+    当未显式指定 ``config_path`` 且存在项目级 ``project_route_scope`` 覆盖时，自动在全局路由之上叠合项目覆写。
     """
+    active_overrides = _PROJECT_ROUTE_OVERRIDES.get() if config_path is None else None
     raw_path = (
         str(config_path).strip()
         if config_path is not None
         else os.environ.get("AGENTFORGE_MODELS_CONFIG", "").strip()
     )
     if not raw_path:
-        return {}
+        return dict(active_overrides) if active_overrides else {}
     path = Path(raw_path)
     if not path.is_file():
         raise AppException(
@@ -323,6 +352,8 @@ def load_custom_routes(config_path: str | Path | None = None) -> dict[str, Route
             price=price,
             timeout_seconds=timeout_sec,
         )
+    if active_overrides:
+        custom.update(active_overrides)
     return custom
 
 

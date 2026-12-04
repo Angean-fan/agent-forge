@@ -8,6 +8,7 @@ config/accounts.json
 # A04：用户自定义模型路由配置不入库，参见 models.example.json
 platform-api/config/models.json
 config/models.json
+.model_secrets.json
 
 # ---- Python ----
 __pycache__/

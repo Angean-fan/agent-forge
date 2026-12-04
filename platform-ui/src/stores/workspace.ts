@@ -3,11 +3,15 @@ import { type InjectionKey, reactive, type Ref } from 'vue';
 import { modelsApi, profilesApi, projectsApi, runsApi } from '@/api/client';
 import type {
   CostSummary,
+  CustomModelPresetBatchPayload,
   CustomModelPresetCreatePayload,
   FactoryRoutingRole,
+  ModelBundleUpsertPayload,
   ModelConfigView,
   ModelRoleUpdateItem,
   ProfileOption,
+  ProjectModelRoutingUpdatePayload,
+  ProjectModelRoutingView,
   ProjectSummary,
   RunMode,
   RunView,
@@ -65,6 +69,8 @@ export interface WorkspaceState {
   defaultRunMode: RunMode;
   modelConfig: ModelConfigView | null;
   modelConfigLoading: boolean;
+  modelConfigModalOpen: boolean;
+  projectModelRoutings: Record<number, ProjectModelRoutingView>;
   profiles: ProfileOption[];
   activeProjectId: number | null;
   activeProjectName: string;
@@ -86,6 +92,8 @@ const state = reactive<WorkspaceState>({
   defaultRunMode: 'standard',
   modelConfig: null,
   modelConfigLoading: false,
+  modelConfigModalOpen: false,
+  projectModelRoutings: {},
   profiles: [],
   activeProjectId: null,
   activeProjectName: '',
@@ -210,10 +218,60 @@ export async function addCustomModelPreset(
   return updated;
 }
 
+export async function batchAddCustomModelPresets(
+  payload: CustomModelPresetBatchPayload,
+): Promise<ModelConfigView> {
+  const updated = await modelsApi.batchAddPresets(payload);
+  state.modelConfig = updated;
+  return updated;
+}
+
 export async function deleteCustomModelPreset(presetId: string): Promise<ModelConfigView> {
   const updated = await modelsApi.deletePreset(presetId);
   state.modelConfig = updated;
   return updated;
+}
+
+export async function saveModelBundle(
+  payload: ModelBundleUpsertPayload,
+): Promise<ModelConfigView> {
+  const updated = await modelsApi.saveBundle(payload);
+  state.modelConfig = updated;
+  return updated;
+}
+
+export async function deleteModelBundle(bundleId: string): Promise<ModelConfigView> {
+  const updated = await modelsApi.deleteBundle(bundleId);
+  state.modelConfig = updated;
+  return updated;
+}
+
+export async function refreshProjectModelRouting(
+  projectId: number,
+): Promise<ProjectModelRoutingView | null> {
+  if (typeof modelsApi.getProjectRouting !== 'function') {
+    return null;
+  }
+  try {
+    const view = await modelsApi.getProjectRouting(projectId);
+    state.projectModelRoutings[projectId] = view;
+    return view;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveProjectModelRouting(
+  projectId: number,
+  payload: ProjectModelRoutingUpdatePayload,
+): Promise<ProjectModelRoutingView> {
+  const updated = await modelsApi.updateProjectRouting(projectId, payload);
+  state.projectModelRoutings[projectId] = updated;
+  return updated;
+}
+
+export function setModelConfigModalOpen(open: boolean): void {
+  state.modelConfigModalOpen = open;
 }
 
 export async function refreshProfiles(): Promise<void> {

@@ -26,6 +26,7 @@ from agentforge_platform.interview_graph import (
 )
 from agentforge_platform.middleware import get_request_id
 from agentforge_platform.models import Project, SpecVersion
+from agentforge_platform.project_routing import enter_project_routing
 from agentforge_platform.responses import ApiResponse
 from agentforge_platform.spec_service import latest_spec
 
@@ -124,23 +125,24 @@ def submit_interview(
     context = _context(db)
     existing = read_interview(context, project_id=project.id, draft_id=draft.id)
 
-    if payload.answers:
-        if existing is None or not existing.get("waiting"):
-            raise AppException(
-                ErrorCode.BAD_REQUEST, "访谈当前不在等待答案。", status_code=409
+    with enter_project_routing(project):
+        if payload.answers:
+            if existing is None or not existing.get("waiting"):
+                raise AppException(
+                    ErrorCode.BAD_REQUEST, "访谈当前不在等待答案。", status_code=409
+                )
+            result = resume_interview(
+                context,
+                project_id=project.id,
+                draft_id=draft.id,
+                answers=[answer.model_dump() for answer in payload.answers],
             )
-        result = resume_interview(
-            context,
-            project_id=project.id,
-            draft_id=draft.id,
-            answers=[answer.model_dump() for answer in payload.answers],
-        )
-        state = {**result, "waiting": "__interrupt__" in result}
-    elif existing is not None:
-        state = existing  # 已开始：原样返回当前问题，不重复生成/计费
-    else:
-        result = start_interview(context, project_id=project.id, draft_id=draft.id)
-        state = {**result, "waiting": "__interrupt__" in result}
+            state = {**result, "waiting": "__interrupt__" in result}
+        elif existing is not None:
+            state = existing  # 已开始：原样返回当前问题，不重复生成/计费
+        else:
+            result = start_interview(context, project_id=project.id, draft_id=draft.id)
+            state = {**result, "waiting": "__interrupt__" in result}
 
     return ApiResponse(
         request_id=get_request_id(request), data=_view(project.id, draft.id, state)

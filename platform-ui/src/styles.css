@@ -277,6 +277,41 @@ body,
   border-radius: var(--af-radius-sm) !important;
 }
 
+/* Fix dark mode el-alert contrast so titles/bullets stay crisp and legible */
+[data-theme='dark'] .el-alert--info.is-light {
+  background-color: var(--af-surface-2) !important;
+  border-color: var(--af-border-strong) !important;
+  color: var(--af-fg-secondary) !important;
+}
+
+[data-theme='dark'] .el-alert--info.is-light .el-alert__title,
+[data-theme='dark'] .el-alert--info.is-light .el-alert__description {
+  color: var(--af-fg-secondary) !important;
+}
+
+[data-theme='dark'] .el-alert--warning.is-light {
+  background-color: rgba(251, 191, 36, 0.1) !important;
+  border-color: var(--af-warn-border) !important;
+  color: var(--af-fg) !important;
+}
+
+[data-theme='dark'] .el-alert--warning.is-light .el-alert__title,
+[data-theme='dark'] .el-alert--warning.is-light .el-alert__description {
+  color: var(--af-fg) !important;
+}
+
+[data-theme='dark'] .el-alert--success.is-light {
+  background-color: rgba(52, 211, 153, 0.1) !important;
+  border-color: var(--af-ok-border) !important;
+  color: var(--af-fg) !important;
+}
+
+[data-theme='dark'] .el-alert--error.is-light {
+  background-color: rgba(248, 113, 113, 0.12) !important;
+  border-color: var(--af-err-border) !important;
+  color: var(--af-fg) !important;
+}
+
 /* Shared typography classes kept for backward compatibility */
 .page-title {
   margin: 0 0 4px;

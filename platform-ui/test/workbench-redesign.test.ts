@@ -61,7 +61,14 @@ vi.mock('@/api/client', async (importOriginal) => {
       getConfig: vi.fn(),
       updateConfig: vi.fn(),
       addPreset: vi.fn(),
+      batchAddPresets: vi.fn(),
       deletePreset: vi.fn(),
+      discoverModels: vi.fn(),
+      probeModel: vi.fn(),
+      saveBundle: vi.fn(),
+      deleteBundle: vi.fn(),
+      getProjectRouting: vi.fn(),
+      updateProjectRouting: vi.fn(),
     },
   };
 });
@@ -124,7 +131,14 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     vi.mocked(modelsApi.getConfig).mockReset();
     vi.mocked(modelsApi.updateConfig).mockReset();
     vi.mocked(modelsApi.addPreset).mockReset();
+    vi.mocked(modelsApi.batchAddPresets).mockReset();
     vi.mocked(modelsApi.deletePreset).mockReset();
+    vi.mocked(modelsApi.discoverModels).mockReset();
+    vi.mocked(modelsApi.probeModel).mockReset();
+    vi.mocked(modelsApi.saveBundle).mockReset();
+    vi.mocked(modelsApi.deleteBundle).mockReset();
+    vi.mocked(modelsApi.getProjectRouting).mockReset();
+    vi.mocked(modelsApi.updateProjectRouting).mockReset();
   });
 
   it('toggles theme between dark and light and updates documentElement data-theme', () => {
@@ -167,11 +181,21 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     expect(createReg?.source).toBe('blueprint');
   });
 
-  it('loads and edits A04 model configuration inside left sidebar via modelsApi', async () => {
+  it('shows 工具配置 with tech profiles and opens centered ModelConfigModal without inline role list', async () => {
     vi.mocked(projectsApi.list).mockResolvedValue({
       items: [{ id: 1, name: '社区活动报名', active_spec_id: 3, created_at: '2026-11-25T10:00:00' }],
     });
-    vi.mocked(profilesApi.list).mockResolvedValue([]);
+    vi.mocked(profilesApi.list).mockResolvedValue([
+      {
+        profile_id: 'demo-ts-mp',
+        profile_version: '0.3',
+        template_version: 'demo-0.2',
+        frontend_language: 'TS',
+        orm: 'MyBatis-Plus',
+        recommended: true,
+        notes: ['TypeScript 强类型前后端联调'],
+      },
+    ]);
     vi.mocked(modelsApi.getConfig).mockResolvedValue({
       config_source: 'custom',
       writable: true,
@@ -192,25 +216,20 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
           source: 'custom',
         },
       ],
-    });
-    vi.mocked(modelsApi.updateConfig).mockResolvedValue({
-      config_source: 'custom',
-      writable: true,
-      roles: [
+      custom_models: [
         {
-          role: 'dept_coder',
-          label: '部门编码引擎',
+          id: 'deepseek-official-deepseek-flash',
+          name: 'DeepSeek Flash',
           provider: 'deepseek_official',
-          model: 'deepseek-chat',
+          model: 'deepseek-flash',
           base_url: 'https://api.deepseek.com/v1',
           base_url_host: 'api.deepseek.com',
           api_key_env: 'DEEPSEEK_API_KEY',
           api_key_present: true,
-          enabled: true,
           supports_tools: true,
           max_output_tokens: 8192,
           timeout_seconds: 180,
-          source: 'custom',
+          removable: false,
         },
       ],
     });
@@ -220,25 +239,42 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     await router.isReady();
 
     const wrapper = mount(WorkbenchSidebar, {
-      global: { plugins: [ElementPlus, router] },
+      global: { plugins: [ElementPlus, router], stubs: { Teleport: true } },
     });
     await flushPromises();
     await nextTick();
 
     expect(wrapper.text()).toContain('社区活动报名');
-    await wrapper.get('[data-testid="sidebar-tab-models"]').trigger('click');
+    const toolsTab = wrapper.get('[data-testid="sidebar-tab-models"]');
+    expect(toolsTab.text().trim()).toBe('工具配置');
+
+    await toolsTab.trigger('click');
     await nextTick();
 
-    const roleCard = wrapper.get('[data-testid="model-role-dept_coder"]');
-    await roleCard.get('.sb-role-summary').trigger('click');
+    // 侧边栏「工具配置」顶部优先展示「模型配置」卡片，其次才是「已有技术选型」，且不直接展开角色列表/下拉框/启用开关
+    const toolsPanel = wrapper.get('[data-testid="sidebar-model-config"]');
+    const panelChildren = toolsPanel.findAll(':scope > .sb-card');
+    expect(panelChildren[0].attributes('data-testid')).toBe('sidebar-model-entry-card');
+    expect(toolsPanel.find('[data-testid="sidebar-tech-profiles"]').exists()).toBe(true);
+    expect(toolsPanel.text()).toContain('demo-ts-mp@0.3');
+    expect(toolsPanel.find('[data-testid="open-model-config-btn"]').text()).toContain('模型配置');
+    expect(toolsPanel.find('[data-testid="model-role-dept_coder"]').exists()).toBe(false);
+    expect(toolsPanel.find('[data-testid="role-model-select-dept_coder"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="model-config-modal"]').exists()).toBe(false);
+
+    // 点击「模型配置」按钮在中间弹出大模型管理框
+    await toolsPanel.get('[data-testid="open-model-config-btn"]').trigger('click');
     await nextTick();
 
-    await wrapper.get('[data-testid="edit-role-model"]').setValue('deepseek-chat');
-    await wrapper.get('[data-testid="save-model-role"]').trigger('click');
-    await flushPromises();
-
-    expect(modelsApi.updateConfig).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(modelsApi.updateConfig).mock.calls[0][0][0].model).toBe('deepseek-chat');
+    const modal = wrapper.get('[data-testid="model-config-modal"]');
+    expect(modal.find('[data-testid="custom-models-section"]').exists()).toBe(true);
+    expect(modal.find('[data-testid="role-model-allocation-section"]').exists()).toBe(true);
+    // 角色区域仅保留下拉选择，不展示启用/停用标签或角色高级编辑器
+    const roleSection = modal.get('[data-testid="role-model-allocation-section"]');
+    expect(roleSection.find('[data-testid="role-model-select-dept_coder"]').exists()).toBe(true);
+    expect(roleSection.find('[data-testid="edit-role-model"]').exists()).toBe(false);
+    expect(roleSection.text()).not.toContain('启用');
+    expect(roleSection.text()).not.toContain('停用');
   });
 
   it('renders 2:5:3 workbench layout with one-click theme toggle on authenticated routes', async () => {
@@ -271,6 +307,8 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
   it('contains zero v-html across all redesigned Vue files', () => {
     const files = [
       '../src/App.vue',
+      '../src/components/ModelConfigModal.vue',
+      '../src/components/ProjectModelPicker.vue',
       '../src/components/WorkbenchSidebar.vue',
       '../src/components/DesignedApisPanel.vue',
       '../src/components/FactoryFlowchart.vue',
@@ -377,12 +415,16 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     await router.isReady();
 
     const wrapper = mount(ProjectCreateView, {
+      attachTo: document.body,
       global: { plugins: [ElementPlus, router] },
     });
     await flushPromises();
     await nextTick();
 
     expect(wrapper.find('[data-testid="chat-composer"]').exists()).toBe(true);
+    // 新建项目输入框内也提供带大脑图标的项目模型搭配切换按钮
+    const createBrainBtn = wrapper.get('[data-testid="chat-composer"] [data-testid="project-model-picker-btn"]');
+    expect(createBrainBtn.find('.pmp-brain-icon').exists()).toBe(true);
     const input = wrapper.get('[data-testid="create-requirement-input"]');
     await input.setValue('我想做一个社区活动报名系统，支持管理员发布活动、设置人数上限，居民可以在线报名。');
     await wrapper.get('[data-testid="create-send-btn"]').trigger('click');
@@ -394,6 +436,7 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     expect(reqArg).toContain('管理员发布活动');
     expect(router.currentRoute.value.name).toBe('project-detail');
     expect(router.currentRoute.value.params.id).toBe('21');
+    wrapper.unmount();
   });
 
   it('sends follow-up requirements from ProjectDetailView bottom composer and opens right panel on demand', async () => {
@@ -673,7 +716,7 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     expect(wrapper.find('[data-testid="designed-api-detail-activity-create"]').exists()).toBe(true);
   });
 
-  it('adds a custom model to the library and assigns it to a role via dropdown in WorkbenchSidebar', async () => {
+  it('discovers models by BASE_URL + API_KEY, batch adds, probes connectivity, assigns role, and deletes model', async () => {
     vi.mocked(projectsApi.list).mockResolvedValue({ items: [] });
     vi.mocked(profilesApi.list).mockResolvedValue([]);
     vi.mocked(modelsApi.getConfig).mockResolvedValue({
@@ -706,14 +749,24 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
           base_url_host: 'api.deepseek.com',
           api_key_env: 'DEEPSEEK_API_KEY',
           api_key_present: true,
+          key_source: 'env',
           supports_tools: true,
           max_output_tokens: 8192,
           timeout_seconds: 180,
-          removable: false,
+          removable: true,
         },
       ],
     });
-    vi.mocked(modelsApi.addPreset).mockResolvedValue({
+    vi.mocked(modelsApi.discoverModels).mockResolvedValue({
+      base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      endpoint_used: 'https://dashscope.aliyuncs.com/compatible-mode/v1/models',
+      latency_ms: 142,
+      models: [
+        { id: 'qwen3-coder-plus', owned_by: 'alibaba', already_added: false },
+        { id: 'qwen-max', owned_by: 'alibaba', already_added: false },
+      ],
+    });
+    vi.mocked(modelsApi.batchAddPresets).mockResolvedValue({
       config_source: 'custom',
       writable: true,
       roles: [
@@ -743,26 +796,38 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
           base_url_host: 'api.deepseek.com',
           api_key_env: 'DEEPSEEK_API_KEY',
           api_key_present: true,
+          key_source: 'env',
           supports_tools: true,
           max_output_tokens: 8192,
           timeout_seconds: 180,
-          removable: false,
+          removable: true,
         },
         {
           id: 'openai-compatible-qwen3-coder-plus',
-          name: 'Qwen3 Coder',
+          name: 'qwen3-coder-plus',
           provider: 'openai_compatible',
           model: 'qwen3-coder-plus',
           base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
           base_url_host: 'dashscope.aliyuncs.com',
-          api_key_env: 'DASHSCOPE_API_KEY',
+          api_key_env: 'AF_CUSTOM_KEY_AABBCC112233',
           api_key_present: true,
+          api_key_masked: 'sk-••••9999',
+          key_source: 'vault',
           supports_tools: true,
-          max_output_tokens: 16384,
-          timeout_seconds: 240,
+          max_output_tokens: 8192,
+          timeout_seconds: 180,
           removable: true,
         },
       ],
+    });
+    vi.mocked(modelsApi.probeModel).mockResolvedValue({
+      ok: true,
+      model: 'qwen3-coder-plus',
+      base_url_host: 'dashscope.aliyuncs.com',
+      latency_ms: 268,
+      http_status: 200,
+      message: '连接成功（268 ms）',
+      response_model: 'qwen3-coder-plus',
     });
     vi.mocked(modelsApi.updateConfig).mockResolvedValue({
       config_source: 'custom',
@@ -775,31 +840,55 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
           model: 'qwen3-coder-plus',
           base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
           base_url_host: 'dashscope.aliyuncs.com',
-          api_key_env: 'DASHSCOPE_API_KEY',
+          api_key_env: 'AF_CUSTOM_KEY_AABBCC112233',
           api_key_present: true,
           enabled: true,
           supports_tools: true,
-          max_output_tokens: 16384,
-          timeout_seconds: 240,
+          max_output_tokens: 8192,
+          timeout_seconds: 180,
           source: 'custom',
         },
       ],
       custom_models: [
         {
           id: 'openai-compatible-qwen3-coder-plus',
-          name: 'Qwen3 Coder',
+          name: 'qwen3-coder-plus',
           provider: 'openai_compatible',
           model: 'qwen3-coder-plus',
           base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
           base_url_host: 'dashscope.aliyuncs.com',
-          api_key_env: 'DASHSCOPE_API_KEY',
+          api_key_env: 'AF_CUSTOM_KEY_AABBCC112233',
           api_key_present: true,
+          api_key_masked: 'sk-••••9999',
+          key_source: 'vault',
           supports_tools: true,
-          max_output_tokens: 16384,
-          timeout_seconds: 240,
+          max_output_tokens: 8192,
+          timeout_seconds: 180,
           removable: true,
         },
       ],
+    });
+    vi.mocked(modelsApi.deletePreset).mockResolvedValue({
+      config_source: 'custom',
+      writable: true,
+      roles: [
+        {
+          role: 'dept_coder',
+          label: '部门编码引擎',
+          provider: 'openai_compatible',
+          model: 'qwen3-coder-plus',
+          base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          base_url_host: 'dashscope.aliyuncs.com',
+          api_key_env: 'AF_CUSTOM_KEY_AABBCC112233',
+          api_key_present: true,
+          enabled: true,
+          supports_tools: true,
+          max_output_tokens: 8192,
+          timeout_seconds: 180,
+          source: 'custom',
+        },
+      ],
+      custom_models: [],
     });
 
     const router = makeTestRouter();
@@ -807,36 +896,80 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     await router.isReady();
 
     const wrapper = mount(WorkbenchSidebar, {
-      global: { plugins: [ElementPlus, router] },
+      global: { plugins: [ElementPlus, router], stubs: { Teleport: true } },
     });
     await flushPromises();
     await nextTick();
 
     await wrapper.get('[data-testid="sidebar-tab-models"]').trigger('click');
     await nextTick();
-
-    // 1) 添加一个自定义模型
-    await wrapper.get('[data-testid="add-custom-model-btn"]').trigger('click');
+    await wrapper.get('[data-testid="open-model-config-btn"]').trigger('click');
     await nextTick();
-    await wrapper.get('[data-testid="preset-name-input"]').setValue('Qwen3 Coder');
-    await wrapper.get('[data-testid="preset-model-input"]').setValue('qwen3-coder-plus');
-    await wrapper.get('[data-testid="preset-baseurl-input"]').setValue('https://dashscope.aliyuncs.com/compatible-mode/v1');
-    await wrapper.get('[data-testid="preset-env-input"]').setValue('DASHSCOPE_API_KEY');
-    await wrapper.get('[data-testid="submit-custom-model-btn"]').trigger('click');
+
+    // 1) 输入 BASE_URL + API_KEY 自动拉取可用模型
+    await wrapper
+      .get('[data-testid="preset-baseurl-input"]')
+      .setValue('https://dashscope.aliyuncs.com/compatible-mode/v1');
+    await wrapper.get('[data-testid="preset-apikey-input"]').setValue('sk-live-demo-key-9999');
+    await wrapper.get('[data-testid="discover-models-btn"]').trigger('click');
     await flushPromises();
     await nextTick();
 
-    expect(modelsApi.addPreset).toHaveBeenCalledTimes(1);
-    expect(wrapper.find('[data-testid="custom-model-item-openai-compatible-qwen3-coder-plus"]').exists()).toBe(true);
+    expect(modelsApi.discoverModels).toHaveBeenCalledWith({
+      base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+      api_key: 'sk-live-demo-key-9999',
+    });
+    expect(wrapper.find('[data-testid="discovered-models-panel"]').exists()).toBe(true);
 
-    // 2) 在 dept_coder 角色的下拉框中直接选择刚添加的自定义模型
+    // 2) 勾选拉取到的模型并一键批量添加
+    await wrapper.get('[data-testid="select-discovered-qwen3-coder-plus"]').setValue(true);
+    await wrapper.get('[data-testid="batch-add-models-btn"]').trigger('click');
+    await flushPromises();
+    await nextTick();
+
+    expect(modelsApi.batchAddPresets).toHaveBeenCalledTimes(1);
+    expect(
+      wrapper.find('[data-testid="custom-model-item-openai-compatible-qwen3-coder-plus"]').exists(),
+    ).toBe(true);
+    expect(wrapper.text()).toContain('sk-••••9999');
+
+    // 3) 点击已添加模型的「测试」发送极小探活请求并展示延迟
+    await wrapper
+      .get('[data-testid="probe-preset-openai-compatible-qwen3-coder-plus"]')
+      .trigger('click');
+    await flushPromises();
+    await nextTick();
+
+    expect(modelsApi.probeModel).toHaveBeenCalledWith({
+      preset_id: 'openai-compatible-qwen3-coder-plus',
+    });
+    expect(
+      wrapper.get('[data-testid="probe-result-openai-compatible-qwen3-coder-plus"]').text(),
+    ).toContain('268ms');
+
+    // 4) 在弹窗下半部分为 dept_coder 角色选择该模型
     const select = wrapper.get('[data-testid="role-model-select-dept_coder"]');
     await select.setValue('openai-compatible-qwen3-coder-plus');
     await flushPromises();
 
     expect(modelsApi.updateConfig).toHaveBeenCalledTimes(1);
     expect(vi.mocked(modelsApi.updateConfig).mock.calls[0][0][0].model).toBe('qwen3-coder-plus');
-    expect(vi.mocked(modelsApi.updateConfig).mock.calls[0][0][0].api_key_env).toBe('DASHSCOPE_API_KEY');
+    expect(vi.mocked(modelsApi.updateConfig).mock.calls[0][0][0].api_key_env).toBe(
+      'AF_CUSTOM_KEY_AABBCC112233',
+    );
+    expect(vi.mocked(modelsApi.updateConfig).mock.calls[0][0][0].enabled).toBe(true);
+
+    // 5) 删除已添加的模型
+    await wrapper
+      .get('[data-testid="delete-preset-openai-compatible-qwen3-coder-plus"]')
+      .trigger('click');
+    await flushPromises();
+    await nextTick();
+
+    expect(modelsApi.deletePreset).toHaveBeenCalledWith('openai-compatible-qwen3-coder-plus');
+    expect(
+      wrapper.find('[data-testid="custom-model-item-openai-compatible-qwen3-coder-plus"]').exists(),
+    ).toBe(false);
   });
 
   it('toggles project dropdown without navigating, navigates only on child history click, and deletes project after confirm', async () => {
@@ -915,5 +1048,262 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     expect(wrapper.find('[data-testid="project-row-31"]').exists()).toBe(false);
     expect(router.currentRoute.value.name).toBe('projects');
     confirmSpy.mockRestore();
+  });
+
+  it('supports one-click confirm all pending items, hides run-mode during draft, and translates roles cleanly', async () => {
+    resetSidebarLayout();
+    const pendingSpec = sampleSpec();
+    pendingSpec.entities[0].source = 'pending';
+    pendingSpec.permissions[0].source = 'pending';
+    pendingSpec.business_rules[0].source = 'pending';
+
+    vi.mocked(projectsApi.get).mockResolvedValue({
+      id: 40,
+      name: '宠物寄养小店',
+      active_spec_id: null,
+      created_at: '2026-11-25T16:00:00',
+      requirement: '我想做一个宠物寄养预约的小网站',
+    });
+    vi.mocked(projectsApi.getSpec).mockResolvedValue({
+      spec_id: 9,
+      version: 1,
+      draft_revision: 1,
+      confirmed: false,
+      confirmed_at: null,
+      hash: 'e'.repeat(64),
+      spec: pendingSpec,
+      pending: ['entity:Activity', 'permission:ADMIN', 'business_rule:BR01'],
+      issues: ['存在未确认的 pending 项：entity:Activity、permission:ADMIN、business_rule:BR01'],
+      summary: '宠物寄养预约网站方案',
+      missing_fields: ['actors'],
+      questions: [],
+    });
+    vi.mocked(projectsApi.saveSpec).mockImplementation(async (_pid, _v, _r, body) => ({
+      spec_id: 9,
+      version: 1,
+      draft_revision: 2,
+      confirmed: false,
+      confirmed_at: null,
+      hash: 'f'.repeat(64),
+      spec: JSON.parse(JSON.stringify(body)) as SoftwareSpecification,
+      pending: [],
+      issues: [],
+      summary: '宠物寄养预约网站方案',
+      missing_fields: [],
+      questions: [],
+    }));
+    vi.mocked(runsApi.listByProject).mockResolvedValue({ items: [] });
+
+    const router = makeTestRouter();
+    await router.push('/projects/40');
+    await router.isReady();
+
+    const wrapper = mount(ProjectDetailView, {
+      props: { id: '40' },
+      global: { plugins: [ElementPlus, router] },
+    });
+    await flushPromises();
+    await nextTick();
+
+    // 草稿态隐藏运行模式大卡片、不平铺原始 entity: 标签、英文 missing_field 翻译为中文
+    expect(wrapper.find('[data-testid="run-mode-selector"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('entity:Activity');
+    expect(wrapper.text()).toContain('管理员');
+    expect(wrapper.text()).toContain('使用角色与身份');
+    expect(wrapper.find('[data-testid="confirm-all-pending-btn"]').exists()).toBe(true);
+
+    // 点击「一键确认全部推断」后将所有 pending 置为 user_confirmed 并自动保存
+    await wrapper.get('[data-testid="confirm-all-pending-btn"]').trigger('click');
+    await flushPromises();
+    await nextTick();
+
+    expect(projectsApi.saveSpec).toHaveBeenCalledTimes(1);
+    const savedBody = vi.mocked(projectsApi.saveSpec).mock.calls[0][3];
+    expect(savedBody.entities.every((e) => e.source !== 'pending')).toBe(true);
+    expect(savedBody.permissions.every((p) => p.source !== 'pending')).toBe(true);
+    expect(savedBody.business_rules.every((r) => r.source !== 'pending')).toBe(true);
+    expect(wrapper.find('[data-testid="pending-confirm-card"]').exists()).toBe(false);
+  });
+
+  it('places Brain-icon model pairing switcher inside project chat composer and switches project bundle/role', async () => {
+    resetSidebarLayout();
+    const workspace = useWorkspaceStore();
+    workspace.modelConfig = {
+      config_source: 'custom',
+      writable: true,
+      roles: [
+        {
+          role: 'user_interaction',
+          label: '需求访谈与澄清',
+          provider: 'deepseek_official',
+          model: 'deepseek-flash',
+          base_url: 'https://api.deepseek.com/v1',
+          base_url_host: 'api.deepseek.com',
+          api_key_env: 'DEEPSEEK_API_KEY',
+          api_key_present: true,
+          enabled: true,
+          supports_tools: true,
+          max_output_tokens: 4096,
+          timeout_seconds: 120,
+          source: 'custom',
+        },
+        {
+          role: 'dept_coder',
+          label: '部门编码引擎',
+          provider: 'deepseek_official',
+          model: 'deepseek-flash',
+          base_url: 'https://api.deepseek.com/v1',
+          base_url_host: 'api.deepseek.com',
+          api_key_env: 'DEEPSEEK_API_KEY',
+          api_key_present: true,
+          enabled: true,
+          supports_tools: true,
+          max_output_tokens: 8192,
+          timeout_seconds: 180,
+          source: 'custom',
+        },
+      ],
+      custom_models: [
+        {
+          id: 'deepseek-flash',
+          name: 'DeepSeek Flash',
+          provider: 'deepseek_official',
+          model: 'deepseek-flash',
+          base_url: 'https://api.deepseek.com/v1',
+          base_url_host: 'api.deepseek.com',
+          api_key_env: 'DEEPSEEK_API_KEY',
+          api_key_present: true,
+          key_source: 'env',
+          supports_tools: true,
+          max_output_tokens: 8192,
+          timeout_seconds: 180,
+          removable: true,
+        },
+        {
+          id: 'qwen3-coder',
+          name: 'Qwen3 Coder',
+          provider: 'openai_compatible',
+          model: 'qwen3-coder-plus',
+          base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          base_url_host: 'dashscope.aliyuncs.com',
+          api_key_env: 'AF_CUSTOM_KEY_112233',
+          api_key_present: true,
+          api_key_masked: 'sk-••••8888',
+          key_source: 'vault',
+          supports_tools: true,
+          max_output_tokens: 8192,
+          timeout_seconds: 180,
+          removable: true,
+        },
+      ],
+      bundles: [
+        {
+          id: 'flagship',
+          name: '旗舰编码方案',
+          description: '',
+          roles: {
+            dept_coder: {
+              role: 'dept_coder',
+              label: '部门编码引擎',
+              provider: 'openai_compatible',
+              model: 'qwen3-coder-plus',
+              base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+              base_url_host: 'dashscope.aliyuncs.com',
+              api_key_env: 'AF_CUSTOM_KEY_112233',
+              api_key_present: true,
+              enabled: true,
+              supports_tools: true,
+              max_output_tokens: 8192,
+              timeout_seconds: 180,
+              source: 'bundle',
+            },
+          },
+        },
+      ],
+    };
+
+    const baseSpec = sampleSpec();
+    vi.mocked(projectsApi.get).mockResolvedValue({
+      id: 55,
+      name: '校园社团系统',
+      active_spec_id: null,
+      created_at: '2026-11-28T10:00:00',
+      requirement: '做一个校园社团管理系统',
+    });
+    vi.mocked(projectsApi.getSpec).mockResolvedValue({
+      spec_id: 12,
+      version: 1,
+      draft_revision: 1,
+      confirmed: false,
+      confirmed_at: null,
+      hash: 'a'.repeat(64),
+      spec: baseSpec,
+      pending: [],
+      issues: [],
+      summary: '校园社团摘要',
+      missing_fields: [],
+      questions: [],
+    });
+    vi.mocked(runsApi.listByProject).mockResolvedValue({ items: [] });
+    vi.mocked(modelsApi.getProjectRouting).mockResolvedValue({
+      project_id: 55,
+      bundle_id: null,
+      bundle_name: null,
+      is_custom: false,
+      override_count: 0,
+      role_overrides: {},
+      effective_roles: workspace.modelConfig.roles,
+    });
+    vi.mocked(modelsApi.updateProjectRouting).mockResolvedValue({
+      project_id: 55,
+      bundle_id: 'flagship',
+      bundle_name: '旗舰编码方案',
+      is_custom: true,
+      override_count: 0,
+      role_overrides: {},
+      effective_roles: [
+        workspace.modelConfig.roles[0],
+        workspace.modelConfig.bundles![0].roles.dept_coder,
+      ],
+    });
+
+    const router = makeTestRouter();
+    await router.push('/projects/55');
+    await router.isReady();
+
+    const wrapper = mount(ProjectDetailView, {
+      props: { id: '55' },
+      attachTo: document.body,
+      global: { plugins: [ElementPlus, router] },
+    });
+    await flushPromises();
+    await nextTick();
+
+    // 大脑图标的模型搭配切换按钮位于对话框内
+    const brainBtn = wrapper.get('[data-testid="chat-composer-box"] [data-testid="project-model-picker-btn"]');
+    expect(brainBtn.find('.pmp-brain-icon').exists()).toBe(true);
+    expect(brainBtn.text()).toContain('全局默认');
+
+    // 点击打开项目专用模型搭配框（Teleport 到 body 居中弹出），并一键切换整套「旗舰编码方案」
+    await brainBtn.trigger('click');
+    await flushPromises();
+    await nextTick();
+
+    const modalEl = document.body.querySelector('[data-testid="project-model-modal"]');
+    expect(modalEl).not.toBeNull();
+    const bundleBtn = document.body.querySelector(
+      '[data-testid="project-bundle-opt-flagship"]',
+    ) as HTMLButtonElement | null;
+    expect(bundleBtn).not.toBeNull();
+    bundleBtn!.click();
+    await flushPromises();
+    await nextTick();
+
+    expect(modelsApi.updateProjectRouting).toHaveBeenCalledWith(55, {
+      bundle_id: 'flagship',
+      role_overrides: [],
+    });
+    expect(brainBtn.text()).toContain('旗舰编码方案');
+    wrapper.unmount();
   });
 });

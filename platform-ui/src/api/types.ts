@@ -99,6 +99,19 @@ export interface SpecConfirmView {
   confirmed_at: string;
 }
 
+export interface ProjectChatHistoryItem {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export interface ProjectChatView {
+  reply: string;
+  updated: boolean;
+  suggested_next_action: 'continue_chat' | 'extract_draft' | 'start_clarify' | 'ready_to_confirm' | string;
+  requirement: string;
+  spec: SpecView | null;
+}
+
 /** R02/R05：访谈问答（题型由后端给定，前端不猜测）。 */
 export type QuestionType = 'single_choice' | 'multi_choice' | 'text';
 
@@ -306,7 +319,7 @@ export interface FactoryRoutingRole {
   supports_tools: boolean;
 }
 
-/** 左侧「模型配置」面板：自定义模型库预设项（严禁明文密钥）。 */
+/** 「模型配置管理」弹窗：自定义模型库预设项（脱敏展示，严禁回传明文密钥）。 */
 export interface CustomModelPreset {
   id: string;
   name: string;
@@ -316,6 +329,8 @@ export interface CustomModelPreset {
   base_url_host: string;
   api_key_env: string;
   api_key_present: boolean;
+  api_key_masked?: string;
+  key_source?: 'vault' | 'env' | 'missing' | string;
   supports_tools: boolean;
   max_output_tokens: number | null;
   timeout_seconds: number | null;
@@ -324,14 +339,69 @@ export interface CustomModelPreset {
 
 export interface CustomModelPresetCreatePayload {
   id?: string | null;
-  name: string;
-  provider: string;
+  name?: string | null;
+  provider?: string;
   model: string;
   base_url: string;
-  api_key_env: string;
+  api_key_env?: string | null;
+  api_key?: string | null;
   supports_tools: boolean;
   max_output_tokens?: number | null;
   timeout_seconds?: number | null;
+}
+
+export interface BatchModelItemPayload {
+  model: string;
+  name?: string | null;
+  supports_tools?: boolean;
+  max_output_tokens?: number | null;
+  timeout_seconds?: number | null;
+}
+
+export interface CustomModelPresetBatchPayload {
+  provider?: string;
+  base_url: string;
+  api_key_env?: string | null;
+  api_key?: string | null;
+  models: BatchModelItemPayload[];
+}
+
+export interface ModelDiscoverPayload {
+  base_url?: string | null;
+  api_key?: string | null;
+  api_key_env?: string | null;
+  preset_id?: string | null;
+}
+
+export interface DiscoveredModelItem {
+  id: string;
+  owned_by: string;
+  already_added: boolean;
+}
+
+export interface ModelDiscoverView {
+  base_url: string;
+  endpoint_used: string;
+  models: DiscoveredModelItem[];
+  latency_ms: number;
+}
+
+export interface ModelProbePayload {
+  preset_id?: string | null;
+  base_url?: string | null;
+  model?: string | null;
+  api_key?: string | null;
+  api_key_env?: string | null;
+}
+
+export interface ModelProbeView {
+  ok: boolean;
+  model: string;
+  base_url_host: string;
+  latency_ms: number;
+  http_status: number | null;
+  message: string;
+  response_model: string | null;
 }
 
 /** 左侧「模型配置」面板：全角色脱敏模型路由与受控更新结构。 */
@@ -351,11 +421,41 @@ export interface ModelRoleConfig {
   source: string;
 }
 
+export interface ModelBundleView {
+  id: string;
+  name: string;
+  description: string;
+  roles: Record<string, ModelRoleConfig>;
+}
+
+export interface ModelBundleUpsertPayload {
+  id?: string | null;
+  name: string;
+  description?: string;
+  roles: ModelRoleUpdateItem[];
+}
+
+export interface ProjectModelRoutingView {
+  project_id: number;
+  bundle_id: string | null;
+  bundle_name: string | null;
+  is_custom: boolean;
+  override_count: number;
+  role_overrides: Record<string, ModelRoleConfig>;
+  effective_roles: ModelRoleConfig[];
+}
+
+export interface ProjectModelRoutingUpdatePayload {
+  bundle_id?: string | null;
+  role_overrides?: ModelRoleUpdateItem[];
+}
+
 export interface ModelConfigView {
   config_source: string;
   writable: boolean;
   roles: ModelRoleConfig[];
   custom_models?: CustomModelPreset[];
+  bundles?: ModelBundleView[];
 }
 
 export interface ModelRoleUpdateItem {

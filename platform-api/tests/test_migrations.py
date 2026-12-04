@@ -54,13 +54,13 @@ def test_migration_upgrade_downgrade_roundtrip(sqlite_url: str) -> None:
     config = _config(sqlite_url)
     run_tables = {"run", "task", "event", "artifact"}
 
-    # upgrade head：全部受管表与 0003..0018 新增列/表存在
+    # upgrade head：全部受管表与 0003..0019 新增列/表存在
     command.upgrade(config, "head")
-    assert _revision(sqlite_url) == "0018"
+    assert _revision(sqlite_url) == "0019"
     assert MANAGED_TABLES <= _tables(sqlite_url)
     assert {"asset_release", "asset_file"} <= _tables(sqlite_url)
     assert {"factory_blueprint", "department_run", "defect_ticket"} <= _tables(sqlite_url)
-    assert "requirement_text" in _columns(sqlite_url, "project")
+    assert {"requirement_text", "model_routing_json"} <= _columns(sqlite_url, "project")
     assert {"summary", "missing_fields_json", "questions_json", "draft_revision"} <= _columns(sqlite_url, "spec_version")
     assert "reasoning_effort" in _columns(sqlite_url, "model_call")
     assert "task_id" in _columns(sqlite_url, "model_call")
@@ -76,6 +76,11 @@ def test_migration_upgrade_downgrade_roundtrip(sqlite_url: str) -> None:
     with session_scope(make_session_factory(engine)) as session:
         session.add(Project(owner_id=1, name="demo", requirement_text="需求文本"))
     engine.dispose()
+
+    # downgrade 一步（0019 → 0018）：项目专用模型搭配列被删除
+    command.downgrade(config, "0018")
+    assert _revision(sqlite_url) == "0018"
+    assert "model_routing_json" not in _columns(sqlite_url, "project")
 
     # downgrade 一步（0018 → 0017）：工厂流水线三表被删除
     command.downgrade(config, "0017")
@@ -171,7 +176,7 @@ def test_migration_upgrade_downgrade_roundtrip(sqlite_url: str) -> None:
 
     # 再次 upgrade head：表重建，但之前的行已随回退丢失
     command.upgrade(config, "head")
-    assert _revision(sqlite_url) == "0018"
+    assert _revision(sqlite_url) == "0019"
     assert MANAGED_TABLES <= _tables(sqlite_url)
     engine = make_engine(sqlite_url)
     with session_scope(make_session_factory(engine)) as session:

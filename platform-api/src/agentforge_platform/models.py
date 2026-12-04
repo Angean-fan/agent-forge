@@ -40,6 +40,8 @@ class Project(Base):
     # 指向 spec_version.id；因与 spec_version.project_id 形成循环引用，DB 层不加外键，
     # 由应用层在 M07 确认规格时维护。
     active_spec_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 方案三：项目级专用模型搭配（bundle_id + 按角色覆写 JSON，严禁明文密钥；NULL 表示沿用全局默认）。
+    model_routing_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

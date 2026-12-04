@@ -5,9 +5,13 @@ import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 
 import { projectsApi } from '@/api/client';
+import type { ProjectModelRoutingUpdatePayload } from '@/api/types';
+import ProjectModelPicker from '@/components/ProjectModelPicker.vue';
 import SafeText from '@/components/SafeText.vue';
 import {
+  refreshModelConfig,
   refreshProjects,
+  saveProjectModelRouting,
   setActiveHeaderContext,
   setDefaultRunMode,
   useWorkspaceStore,
@@ -53,6 +57,10 @@ const QUICK_PROMPTS: QuickPrompt[] = [
 
 const projectName = ref('');
 const requirement = ref('');
+const draftModelRouting = ref<ProjectModelRoutingUpdatePayload>({
+  bundle_id: null,
+  role_overrides: [],
+});
 const submittedUserText = ref('');
 const submitting = ref(false);
 const errorMessage = ref('');
@@ -104,9 +112,23 @@ async function onSubmit(): Promise<void> {
 
   try {
     const project = await projectsApi.create(finalName, reqText);
-    ElMessage.success('项目对话已创建');
+    const hasCustomRouting = Boolean(
+      draftModelRouting.value.bundle_id || draftModelRouting.value.role_overrides?.length,
+    );
+    if (hasCustomRouting) {
+      try {
+        await saveProjectModelRouting(project.id, draftModelRouting.value);
+      } catch (routingErr) {
+        ElMessage.warning(`项目已创建，但应用专用模型搭配失败：${describeError(routingErr).message}`);
+      }
+    }
+    ElMessage.success('项目已创建，AI 正在为您拆解需求...');
     void refreshProjects();
-    await router.push({ name: 'project-detail', params: { id: String(project.id) } });
+    await router.push({
+      name: 'project-detail',
+      params: { id: String(project.id) },
+      query: { autoExtract: '1' },
+    });
   } catch (error) {
     errorMessage.value = describeError(error).message;
     submittedUserText.value = '';
@@ -123,6 +145,9 @@ function onComposerKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
+  if (!workspace.modelConfig) {
+    void refreshModelConfig();
+  }
   setActiveHeaderContext({
     projectId: null,
     projectName: '新建项目对话',
@@ -245,6 +270,7 @@ onMounted(() => {
 
           <div class="composer-toolbar">
             <div class="toolbar-left">
+              <ProjectModelPicker v-model:draft-routing="draftModelRouting" />
               <button
                 type="button"
                 class="mode-chip af-mono"

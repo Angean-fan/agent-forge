@@ -2,12 +2,13 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 
 import { projectsApi } from '@/api/client';
 import type { ProjectSummary } from '@/api/types';
 import { clearSession } from '@/stores/auth';
 import {
+  deleteProject,
   refreshProjects,
   setActiveHeaderContext,
   setDefaultRunMode,
@@ -76,8 +77,28 @@ function openProject(project: ProjectSummary): void {
   void router.push({ name: 'project-detail', params: { id: String(project.id) } });
 }
 
-function goCreate(): void {
-  void router.push({ name: 'project-new' });
+async function onDelete(project: ProjectSummary): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确定要删除项目「${project.name}」吗？删除后将无法恢复。`,
+      '删除项目',
+      {
+        confirmButtonText: '确认删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+        confirmButtonClass: 'el-button--danger',
+      },
+    );
+  } catch {
+    return;
+  }
+  try {
+    await deleteProject(project.id);
+    projects.value = projects.value.filter((item) => item.id !== project.id);
+    ElMessage.success(`已删除项目「${project.name}」`);
+  } catch (error) {
+    ElMessage.error(describeError(error).message);
+  }
 }
 
 function toggleRunMode(): void {
@@ -92,9 +113,13 @@ async function onQuickCreate(): Promise<void> {
     const text = trimmedQuick.value;
     const project = await projectsApi.create(inferProjectName(text), text);
     quickRequirement.value = '';
-    ElMessage.success('项目对话已创建');
+    ElMessage.success('项目已创建，AI 正在为您拆解需求...');
     void refreshProjects();
-    await router.push({ name: 'project-detail', params: { id: String(project.id) } });
+    await router.push({
+      name: 'project-detail',
+      params: { id: String(project.id) },
+      query: { autoExtract: '1' },
+    });
   } catch (error) {
     errorMessage.value = describeError(error).message;
   } finally {
@@ -122,8 +147,10 @@ onMounted(load);
       <div class="home-stage">
         <div class="hero-card">
           <div class="hero-head">
-            <h1 class="page-title">我的项目</h1>
-            <el-button type="primary" size="small" @click="goCreate">新建项目</el-button>
+            <div>
+              <h1 class="page-title">我的项目</h1>
+              <p class="page-subtitle">在下方直接用大白话描述想做的网站，或点击已有项目继续编辑。</p>
+            </div>
           </div>
         </div>
 
@@ -158,9 +185,10 @@ onMounted(load);
                 <span class="af-mono">{{ formatDateTime(row.created_at) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="操作" width="84">
+            <el-table-column label="操作" width="132">
               <template #default="{ row }">
                 <el-button text size="small" type="primary" @click.stop="openProject(row)">打开</el-button>
+                <el-button text size="small" type="danger" @click.stop="onDelete(row)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>

@@ -40,9 +40,11 @@ from agentforge_platform.model_gateway import (
     ROUTES,
     TOOL_REQUIRED_ROLES,
     Route,
+    has_active_project_route_overrides,
     load_custom_routes,
     role_enabled,
 )
+from agentforge_platform.model_secrets import has_api_key, resolve_api_key
 from agentforge_platform.patch_engine import (
     LedgerBinding,
     LedgerChatModel,
@@ -102,7 +104,10 @@ def _effective_route(role: str) -> Route:
 
 
 def _route_endpoint(route: Route) -> str:
-    if os.environ.get("AGENTFORGE_MODELS_CONFIG", "").strip() and route.base_url:
+    if (
+        os.environ.get("AGENTFORGE_MODELS_CONFIG", "").strip()
+        or has_active_project_route_overrides()
+    ) and route.base_url:
         return route.base_url
     if route.provider == "deepseek_official":
         return route.base_url or DEFAULT_DEEPSEEK_BASE_URL
@@ -129,7 +134,7 @@ def build_client_for_role(role: str) -> OpenAICompatibleClient:
             f"模型角色 {role} 未启用",
             status_code=422,
         )
-    api_key = os.environ.get(route.api_key_env, "").strip()
+    api_key = resolve_api_key(route.api_key_env)
     if not api_key:
         raise AppException(
             ErrorCode.CONFIG_REQUIRED,
@@ -147,10 +152,13 @@ def build_client_for_role(role: str) -> OpenAICompatibleClient:
 
 
 def default_user_interaction_client(client: ModelClient | None = None) -> ModelClient:
-    """解析 ``user_interaction`` 客户端：优先显式注入，其次按 A04 ``AGENTFORGE_MODELS_CONFIG``，最后回退 ``DeepSeekClient``。"""
+    """解析 ``user_interaction`` 客户端：优先显式注入，其次按项目/全局 A04 配置，最后回退 ``DeepSeekClient``。"""
     if client is not None:
         return client
-    if os.environ.get("AGENTFORGE_MODELS_CONFIG", "").strip():
+    if (
+        os.environ.get("AGENTFORGE_MODELS_CONFIG", "").strip()
+        or has_active_project_route_overrides()
+    ):
         return build_client_for_role("user_interaction")
     return DeepSeekClient()
 
@@ -164,7 +172,7 @@ def build_ledger_model(role: str, binding: LedgerBinding) -> LedgerChatModel:
             f"编码/测试角色 {role} 要求 supports_tools=true",
             status_code=422,
         )
-    api_key = os.environ.get(route.api_key_env, "").strip()
+    api_key = resolve_api_key(route.api_key_env)
     if not api_key:
         raise AppException(
             ErrorCode.CONFIG_REQUIRED,
@@ -282,7 +290,7 @@ def role_status(role: str) -> RoleStatus:
     """获取任意已知角色（含工厂角色）的脱敏就绪状态。"""
     route = _effective_route(role)
     flag_on = role_enabled(role)
-    key_present = bool(os.environ.get(route.api_key_env, "").strip())
+    key_present = has_api_key(route.api_key_env)
     enabled = flag_on and key_present
     if not flag_on:
         reason = "DISABLED"

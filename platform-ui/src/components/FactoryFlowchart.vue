@@ -227,6 +227,9 @@ function standardStageState(stageKey: string): StageState {
 
 const currentStepSummary = computed(() => {
   if (!props.run) {
+    if (props.spec && !props.spec.confirmed) {
+      return '当前规格尚未确认冻结 · 请先在「对话反问流」完成确认，随后即可启动装配';
+    }
     return props.runMode === 'factory'
       ? '规格已冻结 · 异步工厂实时流水线已就绪，点击「开始生成」启动多部门并行组装'
       : '规格已冻结 · 点击「开始生成」启动实时装配与 Docker Runner 验收';

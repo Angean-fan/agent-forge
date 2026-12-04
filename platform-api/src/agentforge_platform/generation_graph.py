@@ -56,6 +56,7 @@ from agentforge_platform.packaging import (
     package_run,
     verification_passed,
 )
+from agentforge_platform.project_routing import enter_project_routing
 from agentforge_platform.readiness import compute_readiness, declared_services
 from agentforge_platform.repair import (
     CODE as REPAIR_CODE,
@@ -791,10 +792,12 @@ def run_generation(context: GenerationContext, run_id: int) -> GenerationState:
         else:
             transition(db, run, RunStatus.PLANNING)
             append_event(db, run, "claimed", "{}")
+        project_for_routing = db.get(Project, run.project_id)
 
     config = {"configurable": {"thread_id": f"generation:{run_id}"}} if context.checkpointer else None
     try:
-        return build_graph(context).invoke({"run_id": run_id}, config=config)
+        with enter_project_routing(project_for_routing):
+            return build_graph(context).invoke({"run_id": run_id}, config=config)
     except Exception as exc:  # noqa: BLE001  # 兜底落终态，避免未捕获异常造成假成功
         code = getattr(exc, "code", None) or type(exc).__name__
         code = str(code)

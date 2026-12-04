@@ -24,6 +24,7 @@ interface DraftAnswer {
 
 const view = ref<InterviewViewData | null>(null);
 const drafts = reactive<Record<string, DraftAnswer>>({});
+const draftTokens = reactive<Record<string, string>>({});
 const loading = ref(true);
 const submitting = ref(false);
 const errorMessage = ref('');
@@ -49,9 +50,18 @@ const statusType = computed<'info' | 'success' | 'warning'>(() => {
 });
 
 function ensureDrafts(data: InterviewViewData): void {
+  const activeIds = new Set(data.questions.map((q) => q.question_id));
+  for (const key of Object.keys(drafts)) {
+    if (!activeIds.has(key)) {
+      delete drafts[key];
+      delete draftTokens[key];
+    }
+  }
   for (const question of data.questions) {
-    if (!drafts[question.question_id]) {
+    const token = `${data.round}:${question.version}:${question.prompt}`;
+    if (!drafts[question.question_id] || draftTokens[question.question_id] !== token) {
       drafts[question.question_id] = { selected: [], custom: '', unsure: false };
+      draftTokens[question.question_id] = token;
     }
   }
 }
