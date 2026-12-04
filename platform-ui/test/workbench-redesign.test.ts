@@ -143,7 +143,7 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     vi.mocked(modelsApi.updateProjectRouting).mockReset();
   });
 
-  it('toggles theme between dark and light and updates documentElement data-theme', () => {
+  it('toggles theme between dark and light and updates documentElement data-theme', async () => {
     const { theme } = useTheme();
     expect(theme.value).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
@@ -155,6 +155,34 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     toggleTheme();
     expect(theme.value).toBe('dark');
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
+
+    // 当浏览器支持 View Transitions API 且由点击事件触发时，从点击坐标展开圆形水波纹遮罩
+    const animateSpy = vi.fn();
+    const startTransitionSpy = vi.fn((cb: () => void) => {
+      cb();
+      return { ready: Promise.resolve(), finished: Promise.resolve() };
+    });
+    const origStart = (document as unknown as Record<string, unknown>).startViewTransition;
+    const origAnimate = document.documentElement.animate;
+    (document as unknown as Record<string, unknown>).startViewTransition = startTransitionSpy;
+    document.documentElement.animate = animateSpy;
+
+    try {
+      const clickEv = new MouseEvent('click', { clientX: 980, clientY: 28 });
+      toggleTheme(clickEv);
+      expect(startTransitionSpy).toHaveBeenCalledTimes(1);
+      expect(theme.value).toBe('light');
+      await Promise.resolve();
+      expect(animateSpy).toHaveBeenCalledTimes(1);
+      const [keyframes, options] = animateSpy.mock.calls[0];
+      expect(keyframes.clipPath[0]).toBe('circle(0px at 980px 28px)');
+      expect(keyframes.clipPath[1]).toMatch(/^circle\(\d+(\.\d+)?px at 980px 28px\)$/);
+      expect(options.pseudoElement).toBe('::view-transition-new(root)');
+    } finally {
+      (document as unknown as Record<string, unknown>).startViewTransition = origStart;
+      document.documentElement.animate = origAnimate;
+      setTheme('dark');
+    }
   });
 
   it('synthesizes REST API endpoints from SoftwareSpecification and overlays blueprint modules', () => {

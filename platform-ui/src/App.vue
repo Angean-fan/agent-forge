@@ -131,7 +131,7 @@ async function onLogout(): Promise<void> {
           data-testid="theme-toggle"
           :aria-label="theme === 'dark' ? '切换浅色主题' : '切换深色主题'"
           :title="theme === 'dark' ? '切换浅色' : '切换深色'"
-          @click="toggleTheme"
+          @click="toggleTheme($event)"
         >
           <svg v-if="theme === 'dark'" class="chrome-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="5" />
@@ -212,7 +212,7 @@ async function onLogout(): Promise<void> {
             data-testid="theme-toggle"
             :aria-label="theme === 'dark' ? '切换浅色主题' : '切换深色主题'"
             :title="theme === 'dark' ? '切换浅色' : '切换深色'"
-            @click="toggleTheme"
+            @click="toggleTheme($event)"
           >
             <svg v-if="theme === 'dark'" class="chrome-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="5" />
