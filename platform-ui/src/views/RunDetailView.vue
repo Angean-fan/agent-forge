@@ -310,6 +310,17 @@ watch(() => props.id, restart);
           <span class="run-sub">
             <span>{{ phaseLabel || '—' }}</span>
             <span v-if="run" class="af-mono">· {{ formatDateTime(run.updated_at) }}</span>
+            <template v-if="run">
+              <span class="af-mono run-head-metric">
+                · 任务 <strong data-testid="task-count">{{ run.tasks.done }} / {{ run.tasks.total }}</strong>
+              </span>
+              <span class="af-mono run-head-metric">
+                · 已结算 {{ formatMicroYuan(run.cost.settled_micro) }}
+              </span>
+              <span v-if="run.cost.reserved_micro > 0" class="af-mono run-head-metric">
+                · 预留 {{ formatMicroYuan(run.cost.reserved_micro) }}
+              </span>
+            </template>
           </span>
         </div>
       </div>
@@ -343,103 +354,103 @@ watch(() => props.id, restart);
       </div>
     </div>
 
-    <!-- Scrollable Live Flowchart Body -->
-    <div class="rd-scroll af-scroll">
+    <!-- Full-Bleed Live Flowchart Body -->
+    <div class="rd-scroll">
         <div class="rd-stage">
-          <el-alert
-            v-if="errorMessage"
-            :title="errorMessage"
-            type="warning"
-            :closable="false"
-            show-icon
-          />
-
-          <template v-if="run">
+          <div
+            v-if="
+              errorMessage ||
+              (run &&
+                (run.status === 'CANCELLED' ||
+                  run.cancellation?.requested ||
+                  run.status === 'PAUSED_BUDGET' ||
+                  run.status === 'FAILED' ||
+                  run.cost.unknown_calls > 0))
+            "
+            class="rd-alerts-stack"
+          >
             <el-alert
-              v-if="run.status === 'CANCELLED' || run.cancellation?.requested"
-              type="info"
-              :closable="false"
-              show-icon
-              data-testid="cancel-notice"
-            >
-              <template #title>
-                {{ run.status === 'CANCELLED' ? '运行已取消' : '已请求取消（在途工作将尽快停止）' }}
-              </template>
-              <div v-if="cancelNotice">{{ cancelNotice }}</div>
-            </el-alert>
-
-            <el-alert
-              v-if="run.status === 'PAUSED_BUDGET'"
+              v-if="errorMessage"
+              :title="errorMessage"
               type="warning"
               :closable="false"
               show-icon
-              data-testid="budget-paused-alert"
-            >
-              <template #title>预算不足已暂停（已完成的部门/阶段检查点已保留，加预算后可断点续跑）</template>
-              <div v-if="canResumeBudget" class="resume-bar">
-                <span>追加预算（元）：</span>
-                <el-input-number
-                  v-model="resumeTopupYuan"
-                  :min="1"
-                  :max="500"
-                  :step="1"
-                  size="small"
-                  data-testid="resume-topup-input"
-                />
-                <el-button
-                  type="primary"
-                  size="small"
-                  :loading="resuming"
-                  data-testid="resume-run"
-                  @click="resumeBudgetRun"
-                >
-                  增加预算并恢复运行
-                </el-button>
-              </div>
-            </el-alert>
+            />
 
-            <el-alert
-              v-if="run.status === 'FAILED'"
-              type="error"
-              :closable="false"
-              show-icon
-              data-testid="failure-alert"
-            >
-              <template #title>运行失败：{{ run.error_code ?? '未知错误' }}</template>
-              <div v-if="failedChecks.length" class="fail-list">
-                未通过项：
-                <el-tag
-                  v-for="check in failedChecks"
-                  :key="check.name"
-                  :type="check.status === 'NOT_RUN' ? 'info' : 'danger'"
-                  size="small"
-                  disable-transitions
-                >
-                  {{ check.name }}（{{ check.status }}）
-                </el-tag>
-              </div>
-            </el-alert>
+            <template v-if="run">
+              <el-alert
+                v-if="run.status === 'CANCELLED' || run.cancellation?.requested"
+                type="info"
+                :closable="false"
+                show-icon
+                data-testid="cancel-notice"
+              >
+                <template #title>
+                  {{ run.status === 'CANCELLED' ? '运行已取消' : '已请求取消（在途工作将尽快停止）' }}
+                </template>
+                <div v-if="cancelNotice">{{ cancelNotice }}</div>
+              </el-alert>
 
-            <!-- Compact Progress Metrics Strip -->
-            <div class="metrics-strip">
-              <div class="metric-tile">
-                <span class="metric-label">已完成任务</span>
-                <span class="metric-value af-mono" data-testid="task-count">{{ run.tasks.done }} / {{ run.tasks.total }}</span>
-              </div>
-              <div class="metric-tile">
-                <span class="metric-label">已结算成本</span>
-                <span class="metric-value af-mono">{{ formatMicroYuan(run.cost.settled_micro) }}</span>
-              </div>
-              <div class="metric-tile">
-                <span class="metric-label">预留成本</span>
-                <span class="metric-value af-mono">{{ formatMicroYuan(run.cost.reserved_micro) }}</span>
-              </div>
-            </div>
-            <p v-if="run.cost.unknown_calls > 0" class="unknown-note">
-              有 {{ run.cost.unknown_calls }} 次调用缺少核定价目，成本记为 UNKNOWN（保留预留）。
-            </p>
+              <el-alert
+                v-if="run.status === 'PAUSED_BUDGET'"
+                type="warning"
+                :closable="false"
+                show-icon
+                data-testid="budget-paused-alert"
+              >
+                <template #title>预算不足已暂停（已完成的部门/阶段检查点已保留，加预算后可断点续跑）</template>
+                <div v-if="canResumeBudget" class="resume-bar">
+                  <span>追加预算（元）：</span>
+                  <el-input-number
+                    v-model="resumeTopupYuan"
+                    :min="1"
+                    :max="500"
+                    :step="1"
+                    size="small"
+                    data-testid="resume-topup-input"
+                  />
+                  <el-button
+                    type="primary"
+                    size="small"
+                    :loading="resuming"
+                    data-testid="resume-run"
+                    @click="resumeBudgetRun"
+                  >
+                    增加预算并恢复运行
+                  </el-button>
+                </div>
+              </el-alert>
 
-            <!-- MAIN CONTENT: LIVE RUNTIME FLOWCHART -->
+              <el-alert
+                v-if="run.status === 'FAILED'"
+                type="error"
+                :closable="false"
+                show-icon
+                data-testid="failure-alert"
+              >
+                <template #title>运行失败：{{ run.error_code ?? '未知错误' }}</template>
+                <div v-if="failedChecks.length" class="fail-list">
+                  未通过项：
+                  <el-tag
+                    v-for="check in failedChecks"
+                    :key="check.name"
+                    :type="check.status === 'NOT_RUN' ? 'info' : 'danger'"
+                    size="small"
+                    disable-transitions
+                  >
+                    {{ check.name }}（{{ check.status }}）
+                  </el-tag>
+                </div>
+              </el-alert>
+
+              <p v-if="run.cost.unknown_calls > 0" class="unknown-note">
+                有 {{ run.cost.unknown_calls }} 次调用缺少核定价目，成本记为 UNKNOWN（保留预留）。
+              </p>
+            </template>
+          </div>
+
+          <!-- MAIN CONTENT: FULL-BLEED LIVE RUNTIME FLOWCHART -->
+          <div v-if="run" class="rd-canvas-host">
             <FactoryFlowchart
               :run="run"
               :factory-data="factoryData"
@@ -447,7 +458,7 @@ watch(() => props.id, restart);
               :selected-node="selectedNode"
               @select-node="onFlowNodeSelect"
             />
-          </template>
+          </div>
         </div>
       </div>
 
@@ -630,19 +641,48 @@ watch(() => props.id, restart);
   flex-shrink: 0;
 }
 
+.run-head-metric {
+  color: var(--af-fg-secondary);
+}
+
+.run-head-metric strong {
+  font-weight: 600;
+  color: var(--af-fg);
+}
+
 .rd-scroll {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  padding: 18px 22px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
 .rd-stage {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  max-width: 1360px;
-  margin: 0 auto;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.rd-alerts-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 8px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--af-border);
+  background: var(--af-sidebar);
+}
+
+.rd-canvas-host {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
 }
 
 .resume-bar {

@@ -445,11 +445,14 @@ function applySpec(view: SpecView): void {
   Object.assign(draft, structuredClone(view.spec));
   loadedJson.value = JSON.stringify(view.spec);
   reopenEditing.value = false;
-  // 若显式带 ?view=chat 则保留对话流；否则冻结后自动切至组装流程图
+  // 运行模式与「开始生成」仅位于对话反问流；仅在显式指定 flowchart/run 或已有运行记录时自动切入全屏流程图
+  const explicitRun = typeof route.query.run === 'string' && Number(route.query.run) > 0;
   if (route.query.view === 'chat') {
     centerView.value = 'chat';
+  } else if (route.query.view === 'flowchart' || explicitRun) {
+    centerView.value = 'flowchart';
   } else {
-    centerView.value = view.confirmed ? 'flowchart' : 'chat';
+    centerView.value = view.confirmed && runs.value.length > 0 ? 'flowchart' : 'chat';
   }
   syncHeader();
 }
@@ -519,7 +522,11 @@ async function loadRuns(): Promise<void> {
   try {
     const res = await runsApi.listByProject(projectId.value);
     runs.value = res.items ?? [];
-    if (route.query.view === 'flowchart' || (typeof route.query.run === 'string' && Number(route.query.run) > 0)) {
+    if (
+      route.query.view === 'flowchart' ||
+      (typeof route.query.run === 'string' && Number(route.query.run) > 0) ||
+      (route.query.view !== 'chat' && spec.value?.confirmed && runs.value.length > 0)
+    ) {
       centerView.value = 'flowchart';
     }
     const targetRunId = selectedRunId.value;
@@ -803,9 +810,9 @@ async function onConfirm(): Promise<void> {
   specMessage.value = '';
   try {
     await projectsApi.confirm(projectId.value, spec.value.version, spec.value.draft_revision);
-    ElMessage.success('规格已确认并冻结');
+    ElMessage.success('规格已确认并冻结，可在下方选择运行模式并开始生成');
     await Promise.all([loadSpec(), loadProject(), refreshProjects()]);
-    centerView.value = 'flowchart';
+    centerView.value = 'chat';
   } catch (error) {
     if (await handleAuthError(error)) return;
     specMessage.value = describeError(error).message;
@@ -973,8 +980,12 @@ watch(() => props.id, loadAll, { immediate: true });
       </div>
     </div>
 
-    <!-- Scrollable Center Body -->
-    <div ref="chatScrollRef" class="stage-scroll af-scroll">
+    <!-- Scrollable Center Body (Full-bleed canvas in flowchart mode) -->
+    <div
+      ref="chatScrollRef"
+      class="stage-scroll af-scroll"
+      :class="{ 'is-flowchart-bleed': centerView === 'flowchart' }"
+    >
       <div class="stage-inner" :class="{ 'wide-flowchart': centerView === 'flowchart' }">
         <el-alert
           v-if="errorMessage"
@@ -983,6 +994,7 @@ watch(() => props.id, loadAll, { immediate: true });
           :closable="false"
           show-icon
           class="block-gap"
+          :class="{ 'flowchart-alert': centerView === 'flowchart' }"
         />
         <el-alert
           v-if="specMessage"
@@ -991,6 +1003,7 @@ watch(() => props.id, loadAll, { immediate: true });
           :closable="false"
           show-icon
           class="block-gap"
+          :class="{ 'flowchart-alert': centerView === 'flowchart' }"
         />
 
         <!-- ================= CENTER MODE A: CONVERSATIONAL FLOW ================= -->
@@ -1375,8 +1388,8 @@ watch(() => props.id, loadAll, { immediate: true });
       </div>
     </div>
 
-    <!-- ================= STICKY BOTTOM CHAT COMPOSER & ACTION DOCK ================= -->
-    <div v-if="(centerView === 'chat' && !readOnly) || spec" class="composer-dock" data-testid="chat-composer">
+    <!-- ================= STICKY BOTTOM CHAT COMPOSER & ACTION DOCK (ONLY IN CHAT TAB) ================= -->
+    <div v-if="centerView === 'chat' && (!readOnly || spec)" class="composer-dock" data-testid="chat-composer">
       <div class="composer-inner">
         <!-- Bottom Conversational Input Box (hidden once spec is frozen / dialogue finished) -->
         <div v-if="centerView === 'chat' && !readOnly" class="composer-box" data-testid="chat-composer-box">
@@ -1880,6 +1893,13 @@ watch(() => props.id, loadAll, { immediate: true });
   padding: 18px 20px;
 }
 
+.stage-scroll.is-flowchart-bleed {
+  overflow: hidden;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .stage-inner {
   max-width: 820px;
   margin: 0 auto;
@@ -1890,7 +1910,18 @@ watch(() => props.id, loadAll, { immediate: true });
 }
 
 .stage-inner.wide-flowchart {
-  max-width: 1360px;
+  max-width: none;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  gap: 0;
+}
+
+.flowchart-alert {
+  margin: 10px 14px 0;
+  flex-shrink: 0;
 }
 
 .block-gap {
@@ -2383,7 +2414,10 @@ watch(() => props.id, loadAll, { immediate: true });
 .flowchart-stage {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
 }
 
 /* Sticky Bottom Composer & Action Dock */

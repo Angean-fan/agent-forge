@@ -623,6 +623,9 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     expect(projectWrapper.find('.inspector-header [data-testid="inspector-tabs"]').exists()).toBe(true);
     expect(projectWrapper.find('.inspector-body [data-testid="inspector-tabs"]').exists()).toBe(false);
     expect(projectWrapper.find('[data-testid="live-run-flowchart"]').exists()).toBe(true);
+    // 工厂组装流程图界面全屏仅放工作流画布，不渲染底部运行模式 / 开始生成操作栏
+    expect(projectWrapper.find('[data-testid="chat-composer"]').exists()).toBe(false);
+    expect(projectWrapper.find('[data-testid="run-mode-selector"]').exists()).toBe(false);
     // 已移除底部「当前实时运行 / 独立全屏运行视图」栏与中间右上角定位按钮
     expect(projectWrapper.find('.latest-run-banner').exists()).toBe(false);
     expect(projectWrapper.find('[data-testid="open-right-inspector"]').exists()).toBe(false);
@@ -639,6 +642,8 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     // 已冻结历史会话不再展示禁用对话框与冗余的「重新提取 / 重新生成草稿」按钮
     expect(projectWrapper.find('[data-testid="chat-composer-box"]').exists()).toBe(false);
     expect(projectWrapper.find('[data-testid="chat-composer-input"]').exists()).toBe(false);
+    // 切回对话反问流后，运行模式与开始生成操作栏在此展示
+    expect(projectWrapper.find('[data-testid="run-mode-selector"]').exists()).toBe(true);
     expect(projectWrapper.find('[data-testid="extract-spec-btn"]').exists()).toBe(false);
     expect(projectWrapper.text()).not.toContain('重新提取');
     expect(projectWrapper.text()).toContain('创建新版本草稿以修改');
