@@ -143,6 +143,7 @@ const selectedRunId = computed<number | null>(() => {
 let liveEventSeq = 0;
 let livePollTimer: ReturnType<typeof setTimeout> | null = null;
 let livePollRunId: number | null = null;
+let loadGeneration = 0;
 
 // 按需懒挂载右侧「需求规格」重表单：避免在看流程图/对话时同步挂载数百个 Element Plus 表单组件造成卡顿
 const specTabEverOpened = ref(false);
@@ -176,6 +177,13 @@ const runMode = ref<RunMode>(workspace.defaultRunMode ?? 'standard');
 const hasSpec = computed(() => spec.value !== null);
 const isDirty = computed(() => hasSpec.value && JSON.stringify(draft) !== loadedJson.value);
 const readOnly = computed(() => spec.value?.confirmed === true && !reopenEditing.value);
+const canShowFlowchartTab = computed(
+  () =>
+    runs.value.length > 0 ||
+    liveRunDetail.value !== null ||
+    spec.value?.confirmed === true ||
+    (project.value !== null && project.value.active_spec_id !== null),
+);
 const canConfirm = computed(
   () =>
     spec.value !== null &&
@@ -317,14 +325,26 @@ watch(
   ([runQuery, viewQuery]) => {
     if (viewQuery === 'chat') {
       centerView.value = 'chat';
-    } else if (viewQuery === 'flowchart' || (typeof runQuery === 'string' && Number(runQuery) > 0)) {
+    } else if (
+      (viewQuery === 'flowchart' && canShowFlowchartTab.value) ||
+      (typeof runQuery === 'string' && Number(runQuery) > 0)
+    ) {
       centerView.value = 'flowchart';
     }
-    if (selectedRunId.value !== livePollRunId) {
-      startLiveRunPolling(selectedRunId.value);
+    const targetRunId = selectedRunId.value;
+    if (targetRunId === null) {
+      startLiveRunPolling(null);
+    } else if (targetRunId !== livePollRunId && liveRunDetail.value?.id !== targetRunId) {
+      startLiveRunPolling(targetRunId);
     }
   },
 );
+
+watch(canShowFlowchartTab, (allowed) => {
+  if (!allowed && centerView.value === 'flowchart') {
+    centerView.value = 'chat';
+  }
+});
 
 function stopLiveRunPolling(): void {
   if (livePollTimer !== null) {
@@ -349,6 +369,10 @@ async function pollLatestRun(runId: number): Promise<void> {
 
     const detail = detailRes.status === 'fulfilled' ? detailRes.value : null;
     if (detail) {
+      if (detail.project_id !== projectId.value) {
+        stopLiveRunPolling();
+        return;
+      }
       liveRunDetail.value = detail;
     }
 
@@ -358,9 +382,11 @@ async function pollLatestRun(runId: number): Promise<void> {
     }
 
     if (factoryRes.status === 'fulfilled' && factoryRes.value) {
-      liveFactoryData.value = factoryRes.value;
-      if (detail && factoryRes.value.model_routing_snapshot?.length) {
-        setProjectRoutingSnapshot(detail.project_id, detail.id, factoryRes.value.model_routing_snapshot);
+      if (factoryRes.value.project_id === projectId.value) {
+        liveFactoryData.value = factoryRes.value;
+        if (detail && factoryRes.value.model_routing_snapshot?.length) {
+          setProjectRoutingSnapshot(detail.project_id, detail.id, factoryRes.value.model_routing_snapshot);
+        }
       }
     }
 
@@ -398,18 +424,19 @@ function startLiveRunPolling(runId: number | null): void {
     return;
   }
 
-  // 命中已完成的终态缓存：0ms 瞬开，无需重复打数据库
+  // 命中已完成的终态缓存：0ms 瞬开，无需重复打数据库（且强校验归属当前项目）
   const cached = terminalRunCache.get(runId);
-  if (cached) {
+  if (cached && cached.detail.project_id === projectId.value) {
     liveRunDetail.value = cached.detail;
-    liveFactoryData.value = cached.factory;
+    liveFactoryData.value =
+      cached.factory && cached.factory.project_id === projectId.value ? cached.factory : null;
     liveRunEvents.value = [...cached.events];
     liveEventSeq = cached.seq;
-    if (cached.factory?.model_routing_snapshot?.length) {
+    if (liveFactoryData.value?.model_routing_snapshot?.length) {
       setProjectRoutingSnapshot(
         cached.detail.project_id,
         cached.detail.id,
-        cached.factory.model_routing_snapshot,
+        liveFactoryData.value.model_routing_snapshot,
       );
     }
     return;
@@ -445,11 +472,11 @@ function applySpec(view: SpecView): void {
   Object.assign(draft, structuredClone(view.spec));
   loadedJson.value = JSON.stringify(view.spec);
   reopenEditing.value = false;
-  // 运行模式与「开始生成」仅位于对话反问流；仅在显式指定 flowchart/run 或已有运行记录时自动切入全屏流程图
+  // 草稿项目不展示流程图；仅在规格已确认或已有运行记录时允许切入流程图
   const explicitRun = typeof route.query.run === 'string' && Number(route.query.run) > 0;
   if (route.query.view === 'chat') {
     centerView.value = 'chat';
-  } else if (route.query.view === 'flowchart' || explicitRun) {
+  } else if ((route.query.view === 'flowchart' && (view.confirmed || runs.value.length > 0)) || explicitRun) {
     centerView.value = 'flowchart';
   } else {
     centerView.value = view.confirmed && runs.value.length > 0 ? 'flowchart' : 'chat';
@@ -484,90 +511,126 @@ async function handleAuthError(error: unknown): Promise<boolean> {
   return false;
 }
 
-async function loadProject(): Promise<void> {
+async function loadProject(gen = loadGeneration): Promise<void> {
   errorMessage.value = '';
   try {
-    project.value = await projectsApi.get(projectId.value);
+    const data = await projectsApi.get(projectId.value);
+    if (gen !== loadGeneration) return;
+    project.value = data;
     syncHeader();
   } catch (error) {
+    if (gen !== loadGeneration) return;
     errorMessage.value = describeError(error).message;
     await handleAuthError(error);
   }
 }
 
-async function loadSpec(): Promise<void> {
+async function loadSpec(gen = loadGeneration): Promise<void> {
   try {
-    applySpec(await projectsApi.getSpec(projectId.value));
+    const view = await projectsApi.getSpec(projectId.value);
+    if (gen !== loadGeneration) return;
+    applySpec(view);
   } catch (error) {
+    if (gen !== loadGeneration) return;
     if (await handleAuthError(error)) {
       return;
     }
     spec.value = null;
-    centerView.value = 'chat';
+    if (runs.value.length === 0) {
+      centerView.value = 'chat';
+    }
     if (!(error instanceof ApiError && error.code === 'SPEC_NOT_FOUND')) {
       specMessage.value = describeError(error).message;
     }
   } finally {
-    specLoaded.value = true;
-    syncHeader();
+    if (gen === loadGeneration) {
+      specLoaded.value = true;
+      syncHeader();
+    }
   }
 }
 
-async function loadRuns(): Promise<void> {
+async function loadRuns(gen = loadGeneration): Promise<void> {
   if (typeof runsApi.listByProject !== 'function') {
+    if (gen !== loadGeneration) return;
     runs.value = [];
     startLiveRunPolling(null);
     return;
   }
   try {
     const res = await runsApi.listByProject(projectId.value);
+    if (gen !== loadGeneration) return;
     runs.value = res.items ?? [];
     if (
-      route.query.view === 'flowchart' ||
+      (route.query.view === 'flowchart' && canShowFlowchartTab.value) ||
       (typeof route.query.run === 'string' && Number(route.query.run) > 0) ||
       (route.query.view !== 'chat' && spec.value?.confirmed && runs.value.length > 0)
     ) {
       centerView.value = 'flowchart';
+    } else if (!canShowFlowchartTab.value) {
+      centerView.value = 'chat';
     }
     const targetRunId = selectedRunId.value;
-    if (targetRunId !== livePollRunId && liveRunDetail.value?.id !== targetRunId) {
+    if (targetRunId === null) {
+      startLiveRunPolling(null);
+    } else if (targetRunId !== livePollRunId && liveRunDetail.value?.id !== targetRunId) {
       startLiveRunPolling(targetRunId);
     }
   } catch (error) {
+    if (gen !== loadGeneration) return;
     await handleAuthError(error);
   }
 }
 
-async function loadInterview(): Promise<void> {
+async function loadInterview(gen = loadGeneration): Promise<void> {
   if (typeof interviewApi?.get !== 'function') {
-    interview.value = null;
+    if (gen === loadGeneration) interview.value = null;
     return;
   }
   try {
     const data = await interviewApi.get(projectId.value);
+    if (gen !== loadGeneration) return;
     interview.value = data;
     ensureInterviewDrafts(data);
   } catch {
-    interview.value = null;
+    if (gen === loadGeneration) interview.value = null;
   }
 }
 
 async function loadAll(): Promise<void> {
+  const gen = ++loadGeneration;
   const isInitialEmpty = project.value === null;
   loading.value = isInitialEmpty;
   specMessage.value = '';
   interviewError.value = '';
   chatTurns.value = [];
   composerInput.value = '';
+  // 切换项目时立即清空上一个项目的运行、工厂泳道、规格与选中节点状态，杜绝跨项目串数据
+  stopLiveRunPolling();
+  runs.value = [];
+  liveRunDetail.value = null;
+  liveFactoryData.value = null;
+  liveRunEvents.value = [];
+  liveEventSeq = 0;
+  selectedNode.value = null;
+  selectedModule.value = null;
+  spec.value = null;
+  specLoaded.value = false;
+  interview.value = null;
+  reopenEditing.value = false;
+  centerView.value = 'chat';
+
   // 若 URL 已指定具体 runId，立即并行开始拉取该运行数据，不必等 loadRuns 返回后再串行启动
   const explicitRun = typeof route.query.run === 'string' ? Number(route.query.run) : NaN;
   if (Number.isFinite(explicitRun) && explicitRun > 0) {
     startLiveRunPolling(explicitRun);
   }
-  const secondaryTasks = Promise.all([loadRuns(), loadInterview()]);
-  await Promise.all([loadProject(), loadSpec()]);
+  const secondaryTasks = Promise.all([loadRuns(gen), loadInterview(gen)]);
+  await Promise.all([loadProject(gen), loadSpec(gen)]);
+  if (gen !== loadGeneration) return;
   loading.value = false;
   await secondaryTasks;
+  if (gen !== loadGeneration) return;
 
   // 新建项目刚跳转过来且尚未提取草稿时，自动开始 AI 需求拆解（无需额外确认弹窗）
   if (route.query.autoExtract === '1' && !spec.value && project.value && !extracting.value) {
@@ -945,6 +1008,7 @@ watch(() => props.id, loadAll, { immediate: true });
             对话反问流
           </button>
           <button
+            v-if="canShowFlowchartTab"
             type="button"
             class="seg-pill"
             :class="{ active: centerView === 'flowchart' }"
@@ -1373,7 +1437,12 @@ watch(() => props.id, loadAll, { immediate: true });
         </div>
 
         <!-- ================= CENTER MODE B: LIVE & STANDARD ASSEMBLY FLOWCHART ================= -->
-        <div v-show="centerView === 'flowchart'" class="flowchart-stage" data-testid="frozen-assembly-stage">
+        <div
+          v-if="canShowFlowchartTab"
+          v-show="centerView === 'flowchart'"
+          class="flowchart-stage"
+          data-testid="frozen-assembly-stage"
+        >
           <FactoryFlowchart
             :run="liveRunDetail"
             :factory-data="liveFactoryData"

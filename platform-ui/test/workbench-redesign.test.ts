@@ -1311,4 +1311,201 @@ describe('Workbench redesign: theme, API synthesis, sidebar model config & XSS s
     expect(brainBtn.text()).toContain('旗舰编码方案');
     wrapper.unmount();
   });
+
+  it('clears previous project factory run and hides flowchart tab when switching to a draft-only project', async () => {
+    vi.mocked(projectsApi.get).mockImplementation(async (pid) => {
+      if (pid === 80) {
+        return {
+          id: 80,
+          name: '已完成工厂项目',
+          requirement: '电商订单系统',
+          active_spec_id: 12,
+          created_at: '2026-12-04T10:00:00',
+        };
+      }
+      return {
+        id: 81,
+        name: '纯草稿项目',
+        requirement: '做一个极简待办清单',
+        active_spec_id: null,
+        created_at: '2026-12-04T11:00:00',
+      };
+    });
+    vi.mocked(projectsApi.getSpec).mockImplementation(async (pid) => {
+      if (pid === 80) {
+        return {
+          spec_id: 12,
+          version: 1,
+          draft_revision: 1,
+          confirmed: true,
+          confirmed_at: '2026-12-04T10:05:00',
+          hash: 'a'.repeat(64),
+          spec: {
+            schema_version: '1.0.0',
+            project_type: 'web_admin',
+            goal: '电商订单系统',
+            actors: ['ADMIN'],
+            entities: [],
+            relations: [],
+            pages: [],
+            permissions: [],
+            business_rules: [],
+            acceptance_cases: [],
+            technical_profile: {
+              profile_id: 'java-springboot-vue3-v1',
+              profile_version: '1.0.0',
+              template_version: '1.0.0',
+            },
+            constraints: [],
+            exclusions: [],
+            capability_requests: [],
+            recipe_requests: [],
+            integrations: [],
+            external_requirements: [],
+          },
+          pending: [],
+          issues: [],
+          summary: null,
+          missing_fields: [],
+          questions: [],
+        };
+      }
+      return {
+        spec_id: 13,
+        version: 1,
+        draft_revision: 1,
+        confirmed: false,
+        confirmed_at: null,
+        hash: 'b'.repeat(64),
+        spec: {
+          schema_version: '1.0.0',
+          project_type: 'web_admin',
+          goal: '极简待办清单',
+          actors: ['USER'],
+          entities: [],
+          relations: [],
+          pages: [],
+          permissions: [],
+          business_rules: [],
+          acceptance_cases: [],
+          technical_profile: {
+            profile_id: 'java-springboot-vue3-v1',
+            profile_version: '1.0.0',
+            template_version: '1.0.0',
+          },
+          constraints: [],
+          exclusions: [],
+          capability_requests: [],
+          recipe_requests: [],
+          integrations: [],
+          external_requirements: [],
+        },
+        pending: ['entities'],
+        issues: [],
+        summary: null,
+        missing_fields: [],
+        questions: [],
+      };
+    });
+    vi.mocked(runsApi.listByProject).mockImplementation(async (pid) => {
+      if (pid === 80) {
+        return {
+          items: [
+            {
+              id: 800,
+              project_id: 80,
+              spec_id: 12,
+              status: 'SUCCEEDED',
+              error_code: null,
+              cancel_requested: false,
+              lease_owner: null,
+              created_at: '2026-12-04T10:06:00',
+              updated_at: '2026-12-04T10:12:00',
+            },
+          ],
+        };
+      }
+      return { items: [] };
+    });
+    vi.mocked(runsApi.get).mockResolvedValue({
+      id: 800,
+      project_id: 80,
+      spec_id: 12,
+      status: 'SUCCEEDED',
+      phase: 'verify',
+      error_code: null,
+      created_at: '2026-12-04T10:06:00',
+      updated_at: '2026-12-04T10:12:00',
+      tasks: { total: 4, done: 4 },
+      cost: { currency_unit: 'micro_yuan', settled_micro: 1_000_000, reserved_micro: 0, unknown_calls: 0 },
+      artifacts: [],
+      verification: null,
+      cancellation: null,
+      code_delivery_status: 'PASS',
+      external_readiness: 'NOT_REQUIRED',
+      external_notice: null,
+      external_services: [],
+    });
+    vi.mocked(runsApi.events).mockResolvedValue({ run_id: 800, items: [], latest_sequence: 0 });
+    vi.mocked(runsApi.factory).mockResolvedValue({
+      run_id: 800,
+      project_id: 80,
+      run_status: 'SUCCEEDED',
+      factory_active: true,
+      current_phase: 'frontend',
+      integration_rounds: { backend: 1, frontend: 1 },
+      blueprints: [],
+      backend_departments: [
+        {
+          phase: 'backend',
+          dept_id: 'orders-dept',
+          status: 'PASSED',
+          current_round: 1,
+          max_rounds: 3,
+          duration_ms: 1200,
+          test_status: 'PASS',
+          test_executed: true,
+          test_exit_code: 0,
+          verifier_kind: 'docker',
+          error_code: null,
+          cost_micro: 100_000,
+          calls: 2,
+          input_tokens: 100,
+          output_tokens: 100,
+        },
+      ],
+      frontend_departments: [],
+      open_defects: [],
+      resolved_defects: [],
+      cost_by_department: {},
+      model_routing_snapshot: [],
+    });
+
+    const router = makeTestRouter();
+    await router.push('/projects/80');
+    await router.isReady();
+
+    const wrapper = mount(ProjectDetailView, {
+      props: { id: '80' },
+      global: { plugins: [ElementPlus, router] },
+    });
+    await flushPromises();
+    await nextTick();
+
+    // 项目 80（已有工厂运行）显示工厂组装流程图标签页与订单部门泳道
+    expect(wrapper.find('[data-testid="center-tab-flowchart"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="dept-lane-backend-orders-dept"]').exists()).toBe(true);
+
+    // 切换到纯草稿项目 81：工厂组装流程图按钮完全隐藏，且绝不残留项目 80 的部门泳道
+    await router.push('/projects/81');
+    await wrapper.setProps({ id: '81' });
+    await flushPromises();
+    await nextTick();
+
+    expect(wrapper.find('[data-testid="center-tab-flowchart"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="frozen-assembly-stage"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="factory-swimlanes"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="dept-lane-backend-orders-dept"]').exists()).toBe(false);
+    expect(wrapper.text()).not.toContain('orders-dept');
+  });
 });

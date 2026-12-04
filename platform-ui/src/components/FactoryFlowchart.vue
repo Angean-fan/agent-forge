@@ -47,6 +47,10 @@ const graph = computed(() =>
   }),
 );
 
+const isEmptyDraftState = computed(
+  () => !props.run && !props.factoryData?.factory_active && !props.spec?.confirmed,
+);
+
 const isFactoryView = computed(() => graph.value.mode === 'factory');
 
 const isLiveRunning = computed(() => {
@@ -456,8 +460,19 @@ onUnmounted(() => {
     class="flow-shell"
     data-testid="assembly-flowchart"
   >
+    <!-- Empty State for Draft Projects Without Confirmed Spec or Runs -->
+    <div v-if="isEmptyDraftState" class="wf-empty-state" data-testid="workflow-empty-draft">
+      <div class="wf-empty-card">
+        <div class="wf-empty-title">暂无工厂组装流程</div>
+        <p class="wf-empty-desc">
+          当前项目仍处于需求草稿阶段。请在「对话反问流」完成需求确认并启动生成后，在此查看实时工作流进度。
+        </p>
+      </div>
+    </div>
+
     <!-- Full-Bleed Interactive Dot-Grid Workflow Canvas -->
     <div
+      v-else
       ref="viewportRef"
       class="wf-viewport"
       :class="{ dragging: isDragging }"
@@ -879,6 +894,41 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   min-height: 0;
+}
+
+.wf-empty-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 360px;
+  padding: 24px;
+  background-color: var(--af-bg);
+  background-image: radial-gradient(var(--af-grid-dot) 1.25px, transparent 1.25px);
+  background-size: 20px 20px;
+}
+
+.wf-empty-card {
+  max-width: 420px;
+  padding: 20px 24px;
+  border-radius: 12px;
+  border: 1px dashed var(--af-border-strong);
+  background: var(--af-surface);
+  text-align: center;
+}
+
+.wf-empty-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--af-fg);
+  margin-bottom: 6px;
+}
+
+.wf-empty-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--af-muted);
+  line-height: 1.55;
 }
 
 /* ================= FULL-BLEED INTERACTIVE VIEWPORT ================= */

@@ -246,4 +246,21 @@ describe('FactoryFlowchart interactive horizontal workflow canvas', () => {
     await zoomResetBtn.trigger('click');
     expect(zoomResetBtn.text()).toBe('100%');
   });
+
+  it('renders empty state when mounted for an unconfirmed draft without any run', () => {
+    const wrapper = mount(FactoryFlowchart, {
+      props: {
+        run: null,
+        factoryData: null,
+        spec: null,
+        runMode: 'factory',
+        previewOnly: true,
+      },
+      global: { plugins: [ElementPlus] },
+    });
+
+    expect(wrapper.find('[data-testid="workflow-empty-draft"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="factory-preview-flow"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="factory-swimlanes"]').exists()).toBe(false);
+  });
 });
