@@ -641,7 +641,7 @@ watch(() => props.id, restart);
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-width: 920px;
+  max-width: 1360px;
   margin: 0 auto;
 }
 

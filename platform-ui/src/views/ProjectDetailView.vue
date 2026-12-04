@@ -975,7 +975,7 @@ watch(() => props.id, loadAll, { immediate: true });
 
     <!-- Scrollable Center Body -->
     <div ref="chatScrollRef" class="stage-scroll af-scroll">
-      <div class="stage-inner">
+      <div class="stage-inner" :class="{ 'wide-flowchart': centerView === 'flowchart' }">
         <el-alert
           v-if="errorMessage"
           :title="errorMessage"
@@ -1886,6 +1886,11 @@ watch(() => props.id, loadAll, { immediate: true });
   display: flex;
   flex-direction: column;
   gap: 14px;
+  transition: max-width 200ms ease;
+}
+
+.stage-inner.wide-flowchart {
+  max-width: 1360px;
 }
 
 .block-gap {
